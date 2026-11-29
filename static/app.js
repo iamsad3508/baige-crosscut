@@ -28,6 +28,7 @@ const S = {
   span: null,
   rulerHist: [], rulerFull: [], rulerLast: null, rulerSeg: null, rulerDone: null, rulerFadeT: null,
   calib: null, calibLast: null, calibMarks: null, grooveMode: false,
+  calibPts: [], calibGeo: null,
   suggestHold: null,
   drag: null, busy: false, seq: 0, autoAbort: null,
   annot: { tool: 1, r: 15, strokes: [], cur: null, res: null },
@@ -936,6 +937,7 @@ function rulerFadeSoon() {
 }
 
 function drawRuler() {
+  drawCalib4();
   for (const [seg, color] of [[S.rulerDone, '#ff66ff'], [S.rulerSeg, '#ffffff']]) {
     if (!seg) continue;
     const a = toScreen(seg[0], seg[1]), b = toScreen(seg[2], seg[3]);
@@ -1383,9 +1385,10 @@ cv.addEventListener('pointerup', e => {
   if (d.kind === 'ruler') {
     const a = d.a, b = d.b;
     S.rulerSeg = null;
-    if (Math.hypot(b.x - a.x, b.y - a.y) >= 4) {
-      if (S.grooveMode) measureGroove(a, b); else measureRuler(a, b);
-    }
+    const seg = Math.hypot(b.x - a.x, b.y - a.y);
+    if (S.grooveMode) { if (seg >= 4) measureGroove(a, b); }
+    else if (seg >= 12) measureRuler(a, b);      // 拖一段 = 沿尺身让软件认刻度
+    else addCalibPoint(b);                       // 轻点 = 四点标定（0 cm 线两端 → 5 cm 线两端）
     draw(); return;
   }
   if (d.moved) {
@@ -2685,6 +2688,94 @@ async function measureGroove(a, b) {
 /* ---------------------------------------------------------------- 标尺标定
    拖一段尺子刻度 → 认出刻度（中心距，不用边缘，避免刻度线自身的厚度）→
    你填这段真实多长 → 得到 1 cm / 1 mm 是多少 px。 */
+/* 四点标定：前两点落在 0 cm 刻度线上，后两点落在 5 cm 刻度线上。
+   两条线的最近（垂直）距离就是这段实际长度 —— 不要求拖得垂直，角度由几何算出来。 */
+function calibGeom() {
+  const P = S.calibPts;
+  if (!P || P.length < 4) return null;
+  const [a, b, c, d] = P;
+  const v1 = { x: b.x - a.x, y: b.y - a.y }, v2 = { x: d.x - c.x, y: d.y - c.y };
+  const l1 = Math.hypot(v1.x, v1.y), l2 = Math.hypot(v2.x, v2.y);
+  if (l1 < 8 || l2 < 8) return null;                 // 同一根线的两点几乎重合
+  const u1 = { x: v1.x / l1, y: v1.y / l1 }, u2 = { x: v2.x / l2, y: v2.y / l2 };
+  const ang = Math.acos(Math.min(1, Math.abs(u1.x * u2.x + u1.y * u2.y))) * 180 / Math.PI;
+  let ux = u1.x + (u1.x * u2.x + u1.y * u2.y >= 0 ? u2.x : -u2.x);
+  let uy = u1.y + (u1.x * u2.x + u1.y * u2.y >= 0 ? u2.y : -u2.y);
+  const ul = Math.hypot(ux, uy) || 1;
+  ux /= ul; uy /= ul;
+  const n = { x: -uy, y: ux };
+  const m1 = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+  const m2 = { x: (c.x + d.x) / 2, y: (c.y + d.y) / 2 };
+  const dist = Math.abs((m2.x - m1.x) * n.x + (m2.y - m1.y) * n.y);
+  return { ang, dist, u: { x: ux, y: uy }, n, m1, m2 };
+}
+
+function drawCalib4() {
+  const P = S.calibPts;
+  if (!P || !P.length) return;
+  const line = (p, q, color, w) => {
+    const a = toScreen(p.x, p.y), b = toScreen(q.x, q.y);
+    ctx.strokeStyle = color; ctx.lineWidth = w;
+    ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+  };
+  if (P.length >= 2) line(P[0], P[1], 'rgba(94,214,255,.95)', 2);
+  if (P.length >= 4) {
+    line(P[2], P[3], 'rgba(94,214,255,.95)', 2);
+    const g = S.calibGeo;
+    if (g) {
+      // 从 0 cm 线中点沿法线画到 5 cm 线（两线不平行时也仍然按平均法线走）
+      const sgn = ((g.m2.x - g.m1.x) * g.n.x + (g.m2.y - g.m1.y) * g.n.y) >= 0 ? 1 : -1;
+      const e = { x: g.m1.x + g.n.x * g.dist * sgn, y: g.m1.y + g.n.y * g.dist * sgn };
+      line(g.m1, e, '#ff66ff', 2);
+      const a = toScreen(g.m1.x, g.m1.y), b = toScreen(e.x, e.y);
+      const txt = fmt(g.dist, 1) + ' px';
+      ctx.font = '600 12px ui-monospace,Menlo,Consolas,monospace';
+      const w = ctx.measureText(txt).width + 10;
+      const x = (a.x + b.x) / 2 + 8, y = (a.y + b.y) / 2 - 22;
+      ctx.fillStyle = 'rgba(12,13,16,.88)'; ctx.fillRect(x, y, w, 18);
+      ctx.fillStyle = '#ff9cff'; ctx.textBaseline = 'middle';
+      ctx.fillText(txt, x + 5, y + 9);
+    }
+  }
+  ctx.fillStyle = '#ffcc00'; ctx.strokeStyle = 'rgba(10,10,10,.85)'; ctx.lineWidth = 1.5;
+  for (const q of P) {
+    const s = toScreen(q.x, q.y);
+    ctx.beginPath(); ctx.arc(s.x, s.y, 3.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  }
+}
+
+function addCalibPoint(p) {
+  if (!S.calibPts || S.calibPts.length >= 4) S.calibPts = [];
+  S.calibPts.push({ x: p.x, y: p.y });
+  S.calibGeo = null; S.calib = null;
+  const names = [
+    T('0 cm 刻度线的第 1 点', '1st point on the 0 cm mark'),
+    T('0 cm 刻度线的第 2 点', '2nd point on the 0 cm mark'),
+    T('5 cm 刻度线的第 1 点', '1st point on the 5 cm mark'),
+    T('5 cm 刻度线的第 2 点', '2nd point on the 5 cm mark'),
+  ];
+  if (S.calibPts.length === 4) {
+    $('#rulerMsg').textContent = '';
+    computeCalib4();
+  } else {
+    $('#rulerMsg').textContent = T(`已点 ${S.calibPts.length}/4，下一个：${names[S.calibPts.length]}`,
+      `${S.calibPts.length}/4 — next: ${names[S.calibPts.length]}`);
+    renderCalib();
+  }
+  draw();
+}
+
+async function computeCalib4() {
+  const g = calibGeom();
+  if (!g) { $('#rulerMsg').textContent = T('两次点击几乎重合：每条刻度线两端各点一下，间隔大一点',
+    'Two points are too close: tap the two ends of each mark'); return; }
+  S.calibGeo = g;
+  renderCalib();
+  // 沿两条线中点的连线再认一次刻度，作为交叉校验（间距应等于 1 mm）
+  await measureRuler(g.m1, g.m2, true);
+  renderCalib();
+}
+
 function calibLenMm() {
   const el = $('#calibLen');
   const v = el ? parseFloat(el.value) : NaN;
@@ -2695,35 +2786,52 @@ function calibLenMm() {
 
 function renderCalib() {
   const out = $('#calibOut');
-  const r = S.calibLast;
   if (!out) return;
-  if (!r) { out.innerHTML = ''; return; }
-  const mm = calibLenMm();
-  const lines = [];
-  lines.push(T(`识别 ${r.n} 条刻度 · 首末 ${fmt(r.span, 1)} px · 间距 ${fmt(r.pitch, 2)} px · 拟合残差 ${fmt(r.resid, 2)} px`,
-               `${r.n} marks · end-to-end ${fmt(r.span, 1)} px · pitch ${fmt(r.pitch, 2)} px · residual ${fmt(r.resid, 2)} px`));
-  if (mm > 0) {
-    const pxPerMm = r.span / mm;
-    S.calib = { px_per_mm: pxPerMm, px_per_cm: pxPerMm * 10, mm: mm, n: r.n, resid: r.resid,
-                px_per_mm_full: r.span_full / mm, span: r.span, pitch: r.pitch };
-    lines.push('<b style="color:#79c0ff">'
-      + T(`1 cm = ${fmt(pxPerMm * 10, 1)} px`, `1 cm = ${fmt(pxPerMm * 10, 1)} px`)
-      + '</b>' + T(`　（1 mm = ${fmt(pxPerMm, 2)} px）`, ` (1 mm = ${fmt(pxPerMm, 2)} px)`));
-    const perTick = mm / Math.max(1, r.n - 1);
-    lines.push(Math.abs(perTick - 1) <= 0.15
-      ? T(`刻度间距 ${r.n - 1} 格 ≈ ${fmt(perTick, 2)} mm/格，与「1 mm 一格」吻合 ✓`,
-          `${r.n - 1} intervals ≈ ${fmt(perTick, 2)} mm each — matches a 1 mm ruler ✓`)
-      : T(`按你填的长度，每格约 ${fmt(perTick, 2)} mm（不是 1 mm），确认一下尺子刻度`,
-          `With that length each interval is ≈ ${fmt(perTick, 2)} mm (not 1 mm) — check the ruler`));
-  } else {
-    lines.push(T('填上这段刻度的实际长度（或点 1 / 5 / 10 cm），就能算出 1 cm 是多少 px。',
-                 'Enter the real length of that span (or tap 1 / 5 / 10 cm) to get px per cm.'));
+  const g = S.calibGeo, r = S.calibLast, mm = calibLenMm();
+  const span = g ? g.dist : (r ? r.span : 0);
+  const L = [];
+  if (!span) {
+    const n = (S.calibPts || []).length;
+    out.innerHTML = T('点 4 下：先点 0 cm 刻度线的两端，再点 5 cm 刻度线的两端。也可以沿尺身拖一段，让软件自己认刻度。',
+      'Tap 4 points: both ends of the 0 cm mark, then both ends of the 5 cm mark.');
+    if (n) out.innerHTML += T(`　（已点 ${n}/4）`, ` (${n}/4)`);
+    draw(); return;
   }
-  out.innerHTML = lines.join('<br>');
+  if (g) {
+    const par = g.ang <= 3;
+    L.push(T(`两线夹角 ${fmt(g.ang, 1)}°${par ? ' ✓' : '（>3°，两条线没画平行，建议重画）'} · 垂直距离 ${fmt(g.dist, 1)} px`,
+      `Lines ${fmt(g.ang, 1)}° apart${par ? ' ✓' : ' (>3°, redraw them parallel)'} · distance ${fmt(g.dist, 1)} px`));
+  } else {
+    L.push(T(`沿尺身认出 ${r.n} 条刻度 · 首末 ${fmt(r.span, 1)} px · 间距 ${fmt(r.pitch, 2)} px · 拟合残差 ${fmt(r.resid, 2)} px`,
+      `${r.n} marks · span ${fmt(r.span, 1)} px · pitch ${fmt(r.pitch, 2)} px · residual ${fmt(r.resid, 2)} px`));
+  }
+  if (mm > 0) {
+    const pxPerMm = span / mm;
+    S.calib = { px_per_mm: pxPerMm, px_per_cm: pxPerMm * 10, mm, span,
+                n: r ? r.n : 0, resid: r ? r.resid : 0, pitch: r ? r.pitch : 0,
+                px_per_mm_full: (r && r.span_full) ? r.span_full / mm : pxPerMm,
+                by: g ? 'quad' : 'line' };
+    L.push('<b style="color:#79c0ff">' + T(`1 cm = ${fmt(pxPerMm * 10, 1)} px`, `1 cm = ${fmt(pxPerMm * 10, 1)} px`)
+      + '</b>' + T(`　（1 mm = ${fmt(pxPerMm, 2)} px）`, ` (1 mm = ${fmt(pxPerMm, 2)} px)`));
+    if (r && r.pitch > 0) {
+      const tickMm = r.pitch / pxPerMm;
+      L.push(Math.abs(tickMm - 1) <= 0.15
+        ? T(`沿线 ${r.n} 条刻度，间距 ${fmt(r.pitch, 2)} px = ${fmt(tickMm, 2)} mm ✓ 与输入的长度自洽`,
+            `${r.n} marks, pitch ${fmt(r.pitch, 2)} px = ${fmt(tickMm, 2)} mm ✓ consistent`)
+        : T(`注意：沿线 ${r.n} 条刻度间距 ${fmt(r.pitch, 2)} px = ${fmt(tickMm, 2)} mm/格（不是 1 mm），核对尺子刻度或输入长度`,
+            `Note: pitch ${fmt(r.pitch, 2)} px = ${fmt(tickMm, 2)} mm per interval — check the ruler or the length`));
+      if (r.resid > 1) L.push(T('拟合残差偏大，刻度对得不太齐，可换一段更清晰的刻度重画。',
+        'Large residual — redraw on a clearer stretch of the ruler.'));
+    }
+  } else {
+    L.push(T('填上这两条线之间实际多长（或点 1 / 5 / 10 cm），就能算出 1 cm 是多少 px。',
+      'Enter the real distance between the two lines (or tap 1 / 5 / 10 cm).'));
+  }
+  out.innerHTML = L.join('<br>');
   draw();
 }
 
-async function measureRuler(a, b) {
+async function measureRuler(a, b, keepPoints) {
   if (!S.id) return;
   try {
     const r = await post('api/scale', { id: S.id, res: S.res, p0: [a.x, a.y], p1: [b.x, b.y] });
@@ -2735,7 +2843,7 @@ async function measureRuler(a, b) {
     }
     S.calibLast = r;
     S.calibMarks = r.centers || [];
-    $('#rulerMsg').textContent = '';
+    if (!keepPoints) $('#rulerMsg').textContent = '';
     renderCalib();
     rulerFadeSoon();                    // 线和刻度点 6 秒后淡出，数值留在面板
   } catch (err) {
@@ -4283,6 +4391,7 @@ if ($('#chkGroove')) $('#chkGroove').onchange = e => { S.grooveMode = e.target.c
 $('#rClear').onclick = () => {
   S.rulerHist = []; S.rulerLast = null; S.rulerDone = null; S.rulerSeg = null;
   S.calib = null; S.calibLast = null; S.calibMarks = null;
+  S.calibPts = []; S.calibGeo = null;
   $('#rulerMsg').textContent = '';
   renderCalib();
   draw();
