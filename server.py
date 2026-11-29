@@ -2967,6 +2967,7 @@ async def api_scale_snap(req: ScaleSnapReq):
 class ExportReq(AnalyzeReq):
     name: str = ""
     fmt: str = "pdf"          # pdf（默认，正式交付）| html（网页预览/自己打印）
+    bar_px_per_mm: float | None = None   # 标定过的 px/mm：给了就在导出图信息条上画比例尺
 
 
 def _csv_bytes(sess, req):
@@ -3150,7 +3151,18 @@ def _annotated_png(sess, req, bar=True):
         _bw = int(max(dr.textbbox((0, 0), txt, font=font)[2] + 12, w2 + 12))
     except Exception:
         _bw = int(max(12 + fs * 0.62 * len(txt), w2 + 12))
-    _bh = int(fs * 1.45 + fs * 1.15)
+    # ---- 比例尺（标定过才有）：画在信息条最上面 ----
+    scale_bar = None
+    if bar and req.bar_px_per_mm and req.bar_px_per_mm > 0.2:
+        ppm = float(req.bar_px_per_mm)
+        target = W * 0.22                       # 目标长度约占图宽 22%
+        cand = [1, 2, 5, 10, 20, 30, 50, 100, 200]   # mm
+        mm_len = min(cand, key=lambda m: abs(m * ppm - target))
+        px_len = mm_len * ppm
+        if 0.04 * W <= px_len <= 0.45 * W:
+            scale_bar = (int(round(px_len)), mm_len)
+    _bar_h = int(fs * 1.55) if scale_bar else 0
+    _bh = int(fs * 1.45 + fs * 1.15) + _bar_h
     banner = (0, 0, _bw, _bh) if bar else None
     for (lx, ly, lw, lh, tx) in cc.place_labels(boxes, texts, (0, 0, W, H),
                                                 char_w=fs * 0.62, line_h=int(fs * 1.55),
@@ -3164,8 +3176,19 @@ def _annotated_png(sess, req, bar=True):
         dr.line(list(pts) + [pts[0]], fill=ROI_C, width=lw_)
     if bar:      # 报告里这条黑底条没必要（表格里都有），传 bar=False 关掉
         dr.rectangle([0, 0, _bw, _bh], fill=(0, 0, 0))
-        dr.text((6, 4), txt, fill=(255, 255, 255), font=font)
-        yy = int(fs * 1.5)
+        if scale_bar:
+            bl, bmm = scale_bar
+            by = int(_bar_h * 0.62)
+            tick = max(3, int(fs * 0.42))
+            dr.line([(6, by), (6 + bl, by)], fill=(255, 255, 255), width=max(2, tick // 2))
+            dr.line([(6, by - tick), (6, by + tick)], fill=(255, 255, 255), width=max(2, tick // 2))
+            dr.line([(6 + bl, by - tick), (6 + bl, by + tick)], fill=(255, 255, 255), width=max(2, tick // 2))
+            mid = 6 + bl // 2
+            dr.line([(mid, by - tick // 2), (mid, by)], fill=(210, 214, 220), width=max(1, tick // 3))
+            lab = ("%g cm" % (bmm / 10.0)) if bmm >= 10 else ("%g mm" % bmm)
+            dr.text((6 + bl + 10, by - int(fs * 0.45)), lab, fill=(235, 238, 243), font=f2)
+        dr.text((6, 4 + _bar_h), txt, fill=(255, 255, 255), font=font)
+        yy = int(fs * 1.5) + _bar_h
         xx = 6
         dr.text((xx, yy), pre, fill=(200, 205, 212), font=f2)
         xx += int(wpre) + int(fs * 0.9)

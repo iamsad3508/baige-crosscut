@@ -28,7 +28,7 @@ const S = {
   span: null,
   rulerHist: [], rulerFull: [], rulerLast: null, rulerSeg: null, rulerDone: null, rulerFadeT: null,
   calib: null, calibLast: null, calibMarks: null, grooveMode: false,
-  calibPts: [], calibGeo: null,
+  calibPts: [], calibGeo: null, grooveLab: null,
   suggestHold: null,
   drag: null, busy: false, seq: 0, autoAbort: null,
   annot: { tool: 1, r: 15, strokes: [], cur: null, res: null },
@@ -933,6 +933,7 @@ function rulerFadeSoon() {
   S.rulerFadeT = setTimeout(() => {
     S.rulerDone = null; S.rulerSeg = null; S.calibMarks = null;
     S.calibPts = [];                                             // 四点、两条刻度线、法线一起收掉（数值仍保留）
+    S.grooveLab = null;                                          // 刀缝读数也只显示一会儿
     if (S.calibGeo) S.calibGeo = { ...S.calibGeo, faded: true };
     draw();
   }, 6000);
@@ -940,6 +941,17 @@ function rulerFadeSoon() {
 
 function drawRuler() {
   drawCalib3();
+  if (S.grooveLab && S.grooveLab.a && S.grooveLab.b) {
+    const ga = toScreen(S.grooveLab.a[0], S.grooveLab.a[1]);
+    const gb = toScreen(S.grooveLab.b[0], S.grooveLab.b[1]);
+    const gtxt = S.grooveLab.text;
+    ctx.font = '600 13px ui-monospace,Menlo,Consolas,monospace';
+    const gw = ctx.measureText(gtxt).width + 12;
+    const gx = (ga.x + gb.x) / 2 - gw / 2, gy = (ga.y + gb.y) / 2 - 26;
+    ctx.fillStyle = 'rgba(12,13,16,.9)'; ctx.fillRect(gx, gy, gw, 20);
+    ctx.fillStyle = '#ffd34a'; ctx.textBaseline = 'middle';
+    ctx.fillText(gtxt, gx + 6, gy + 10);
+  }
   for (const [seg, color] of [[S.rulerDone, '#ff66ff'], [S.rulerSeg, '#ffffff']]) {
     if (!seg) continue;
     const a = toScreen(seg[0], seg[1]), b = toScreen(seg[2], seg[3]);
@@ -961,19 +973,6 @@ function drawRuler() {
       const nx = -uy * 4, ny = ux * 4;
       ctx.beginPath(); ctx.moveTo(sp.x - nx, sp.y - ny); ctx.lineTo(sp.x + nx, sp.y + ny); ctx.stroke();
     }
-  }
-  if (S.rulerDone && (S.rulerLast || S.calibLast)) {
-    const a = toScreen(S.rulerDone[0], S.rulerDone[1]);
-    const b = toScreen(S.rulerDone[2], S.rulerDone[3]);
-    const txt = S.calib
-      ? T('1 cm = ' + fmt(S.calib.px_per_cm, 1) + ' px', '1 cm = ' + fmt(S.calib.px_per_cm, 1) + ' px')
-      : (S.calibLast ? fmt(S.calibLast.span, 1) + ' px' : fmt(S.rulerLast.width_full, 1) + T(' px 原图', ' px original'));
-    ctx.font = '600 12px ui-monospace,Menlo,Consolas,monospace';
-    const w = ctx.measureText(txt).width + 10;
-    const x = (a.x + b.x) / 2 + 8, y = (a.y + b.y) / 2 - 22;
-    ctx.fillStyle = 'rgba(12,13,16,.88)'; ctx.fillRect(x, y, w, 18);
-    ctx.fillStyle = '#ff9cff'; ctx.textBaseline = 'middle';
-    ctx.fillText(txt, x + 5, y + 9);
   }
 }
 
@@ -1388,9 +1387,8 @@ cv.addEventListener('pointerup', e => {
     const a = d.a, b = d.b;
     S.rulerSeg = null;
     const seg = Math.hypot(b.x - a.x, b.y - a.y);
-    if (S.grooveMode) { if (seg >= 4) measureGroove(a, b); }
-    else if (seg >= 12) measureRuler(a, b);      // 拖一段 = 沿尺身让软件认刻度
-    else addCalibPoint(b);                       // 轻点 = 四点吸附标定（第1条刻度线两端 → 第2条刻度线两端）
+    if (seg >= 12) measureGroove(a, b);          // 拖一段 = 量刀缝（读数只画在画布上）
+    else addCalibPoint(b);                       // 轻点 = 四点标定（第 1 条刻度线两端 → 第 2 条两端）
     draw(); return;
   }
   if (d.moved) {
@@ -2665,22 +2663,17 @@ async function measureGroove(a, b) {
     }
     const avg = S.rulerHist.length ? S.rulerHist.reduce((x, y) => x + y, 0) / S.rulerHist.length : 0;
     const avgF = S.rulerFull.length ? S.rulerFull.reduce((x, y) => x + y, 0) / S.rulerFull.length : 0;
-    const wHalfA = r.width_analysis, wFullA = r.full_analysis || r.width_analysis;
-    $('#rulerMsg').textContent = r.reliable
-      ? T(`分析图：半高宽 ${fmt(wHalfA, 1)} px（缝心）／全宽 ${fmt(wFullA, 1)} px（含发虚的边）\n` +
-        `原图：${fmt(r.width_full, 1)} ／ ${fmt(r.full_full || r.width_full, 1)} px　对比度 ${Math.round(r.contrast)} ✓\n` +
-        `已量 ${S.rulerHist.length} 次｜均值 半高 ${fmt(avg, 1)} / 全宽 ${fmt(avgF, 1)}\n` +
-        `→ 点「用测量值」会把阈值设成全宽 +1 = ${Math.round(avgF || avg) + 1}（半高宽只是缝心，边缘也得一起排掉）\n` +
-        `（数值和均值已保留）`,
-        `Analysis image: half-max ${fmt(wHalfA, 1)} px (cut centre) / full width ${fmt(wFullA, 1)} px (incl. soft edges)\n` +
-        `Original: ${fmt(r.width_full, 1)} / ${fmt(r.full_full || r.width_full, 1)} px  contrast ${Math.round(r.contrast)} ✓\n` +
-        `Measured ${S.rulerHist.length}× | mean half-max ${fmt(avg, 1)} / full ${fmt(avgF, 1)}\n` +
-        `→ “Use measurement” sets the threshold to full width +1 = ${Math.round(avgF || avg) + 1} (half-max is only the centre; the soft edges must go too)\n` +
-        `(values and the mean are kept)`)
-      : T(`分析图：半高宽 ${fmt(wHalfA || 0, 1)} / 全宽 ${fmt(wFullA || 0, 1)} px，但对比度只有 ${Math.round(r.contrast)}，不可靠\n` +
-        `换个位置重拖一条，或先点「放大到 100%」`,
-        `Analysis image: half-max ${fmt(wHalfA || 0, 1)} / full ${fmt(wFullA || 0, 1)} px, but contrast is only ${Math.round(r.contrast)} — unreliable\n` +
-        `Drag again somewhere else, or zoom to 100% first`);
+    const wFullA = r.full_analysis || r.width_analysis;
+    if (r.reliable) {
+      // 刀缝只写在画布上（右侧面板不显示），6 秒后跟着线一起淡出
+      S.grooveLab = { text: T(`刀缝 ${fmt(wFullA, 1)} px`, `cut ${fmt(wFullA, 1)} px`),
+                      a: [a.x, a.y], b: [b.x, b.y] };
+      $('#rulerMsg').textContent = '';
+    } else {
+      S.grooveLab = null;
+      $('#rulerMsg').textContent = T(`对比度只有 ${Math.round(r.contrast)}，这条不可靠：换个位置重拖，或先放大到 100%`,
+        `Contrast only ${Math.round(r.contrast)} — unreliable; try another spot or zoom in`);
+    }
     S.suggestHold = null;                        // 量到新刀缝了，建议重新算
     updateSuggest(); draw();
     rulerFadeSoon();
@@ -2839,51 +2832,36 @@ function calibLenMm() {
 function renderCalib() {
   const out = $('#calibOut');
   if (!out) return;
-  const g = S.calibGeo, r = S.calibLast, mm = calibLenMm();
-  const span = g ? g.dist : (r ? r.span : 0);
-  const spanFull = g ? (g.dist_full || g.dist) : (r ? (r.span_full || r.span) : 0);
-  const L = [];
-  if (!span) {
-    const n = (S.calibPts || []).length;
-    out.innerHTML = T('点 4 下：在第一条刻度线两端各点 1 下，再到第二条刻度线两端各点 1 下（不限横竖角度，自动吸附刻度中心）。',
-      'Tap 4 points: 2 ends of mark 1, then 2 ends of mark 2 (any angle; auto-snaps to mark centers).')
-      + (n ? T(`　（已点 ${n}/4）`, ` (${n}/4)`) : '');
-    draw(); return;
-  }
-  if (g) {
-    const sn = (g.snapped && g.snapped[0] && g.snapped[1])
-      ? T('已吸附刻度中心 ✓', 'snapped ✓')
-      : T('未完全吸附', 'partial snap');
-    L.push(T(`两条线夹角 ${fmt(g.ang, 1)}° · 法线距离 ${fmt(g.dist, 1)} px（${sn}）`,
-      `Lines ${fmt(g.ang, 1)}° apart · normal distance ${fmt(g.dist, 1)} px (${sn})`));
-  } else {
-    L.push(T(`沿尺身认出 ${r.n} 条刻度 · 首末 ${fmt(r.span, 1)} px · 间距 ${fmt(r.pitch, 2)} px · 拟合残差 ${fmt(r.resid, 2)} px`,
-      `${r.n} marks · span ${fmt(r.span, 1)} px · pitch ${fmt(r.pitch, 2)} px · residual ${fmt(r.resid, 2)} px`));
-  }
-  if (mm > 0) {
-    const pxPerMm = span / mm;
-    S.calib = { px_per_mm: pxPerMm, px_per_cm: pxPerMm * 10, mm, span,
-                n: r ? r.n : 0, resid: r ? r.resid : 0, pitch: r ? r.pitch : 0,
-                px_per_mm_full: spanFull / mm,
-                by: g ? 'snap4' : 'line' };
-    L.push('<b style="color:#79c0ff">' + T(`1 cm = ${fmt(pxPerMm * 10, 1)} px`, `1 cm = ${fmt(pxPerMm * 10, 1)} px`)
-      + '</b>' + T(`　（1 mm = ${fmt(pxPerMm, 2)} px）`, ` (1 mm = ${fmt(pxPerMm, 2)} px)`));
-    if (r && r.pitch > 0) {
-      const tickMm = r.pitch / pxPerMm;
-      if (Math.abs(tickMm - 1) <= 0.15) {
-        L.push(T(`中间刻度自检：间距 ${fmt(r.pitch, 2)} px = ${fmt(tickMm, 2)} mm/格 ✓ 与「1 mm 一格」吻合`,
-          `Check: pitch ${fmt(r.pitch, 2)} px = ${fmt(tickMm, 2)} mm/tick ✓ matches 1 mm`));
-      } else {
-        L.push(T(`参考自检：中间认到平均间距 ${fmt(r.pitch, 2)} px（≈ ${fmt(tickMm, 2)} mm，长短刻度混合时属正常）`,
-          `Check: detected pitch ${fmt(r.pitch, 2)} px (≈ ${fmt(tickMm, 2)} mm)`));
-      }
-    }
-  } else {
-    L.push(T('填上这两条刻度之间实际多长（或点 1 / 5 / 10 cm），就能算出 1 cm 是多少 px。',
-      'Enter the real distance between the two marks (or tap 1 / 5 / 10 cm).'));
-  }
-  out.innerHTML = L.join('<br>');
+  const g = S.calibGeo, mm = calibLenMm();
+  // 面板只留一行：1 cm = N px（原理说明放右侧小字，别堆在框里）
+  let pxCm = null;
+  if (S.calib) pxCm = S.calib.px_per_cm;
+  else if (g && g.dist > 0 && mm > 0) pxCm = g.dist / mm * 10;
+  out.innerHTML = (S.calib ? '<b style="color:#2563eb">' : '<span class="muted">')
+    + T(`1 cm = ${pxCm == null ? '—' : fmt(pxCm, 1)} px`, `1 cm = ${pxCm == null ? '—' : fmt(pxCm, 1)} px`)
+    + (S.calib ? '</b>' : '</span>');
   draw();
+}
+
+/* 按下「确定」才生效：把 4 点吸附出的法线距离换算成 px/cm */
+function confirmCalib() {
+  const g = S.calibGeo, mm = calibLenMm();
+  const btn = $('#calibOk');
+  if (!g || !(g.dist > 0)) {
+    $('#rulerMsg').textContent = T('先在图上点 4 下（两条刻度线各点两端）', 'Tap 4 points on the two marks first');
+    return;
+  }
+  if (!(mm > 0)) {
+    $('#rulerMsg').textContent = T('先填这段实际长度（cm 或 mm）', 'Enter the real length first');
+    return;
+  }
+  const pxPerMm = g.dist / mm;
+  S.calib = { px_per_mm: pxPerMm, px_per_cm: pxPerMm * 10, mm, span: g.dist,
+              px_per_mm_full: (g.dist_full || g.dist) / mm, by: 'snap4' };
+  if (btn) { btn.classList.add('ok'); btn.textContent = T('✓ 已确定', '✓ Confirmed'); }
+  $('#rulerMsg').textContent = '';
+  renderCalib();
+  setStatus(T(`标定：1 cm = ${fmt(S.calib.px_per_cm, 1)} px`, `Calibrated: 1 cm = ${fmt(S.calib.px_per_cm, 1)} px`));
 }
 
 async function measureRuler(a, b, keepPoints) {
@@ -3221,7 +3199,9 @@ $('#btnReport').onclick = () => download('api/export/report',
   // 报告要用「当前判法」重算：payload() 里 mode 会被 srvMode() 折成 width（像素分析用），
   // 但报告必须照界面上的判法出数，否则标准百格的报告会和屏幕上的数不一样
   { mode: S.exmode });
-$('#btnPng').onclick = () => download('api/export/png', (S.name || T('结果', 'result')).replace(/\.[^.]+$/, '') + T('_标注.png', '_annotated.png'));
+$('#btnPng').onclick = () => download('api/export/png',
+  (S.name || T('结果', 'result')).replace(/\.[^.]+$/, '') + T('_标注.png', '_annotated.png'),
+  S.calib ? { bar_px_per_mm: S.calib.px_per_mm } : {});   // 标定过就画比例尺
 
 /* ---- 结果栏高度：拖顶部把手上下调（往上 = 变高），双击复原 ----
    上下都留位置：最少 120px，上面固定留 110px 给参数区，拉不出视野。 */
@@ -4427,27 +4407,25 @@ $('#rMean').onclick = () => {
   applyLineFromRuler(avg, avg);
 };
 /* 标尺标定：长度输入 / 快捷按钮 / 量刀缝开关 */
-['input', 'change'].forEach(ev => {
-  if ($('#calibLen')) $('#calibLen').addEventListener(ev, renderCalib);
-  if ($('#calibUnit')) $('#calibUnit').addEventListener(ev, renderCalib);
-});
-const setCalibQuick = (v) => {
-  if (!$('#calibLen')) return;
-  $('#calibUnit').value = 'cm';
-  $('#calibLen').value = String(v);
-  renderCalib();
-  if (S.calib) setStatus(T(`标定：1 cm = ${fmt(S.calib.px_per_cm, 1)} px　1 mm = ${fmt(S.calib.px_per_mm, 2)} px`,
-    `Calibrated: 1 cm = ${fmt(S.calib.px_per_cm, 1)} px, 1 mm = ${fmt(S.calib.px_per_mm, 2)} px`));
+const unconfirmCalib = () => {
+  if (!S.calib) return;
+  S.calib = null;
+  const btn = $('#calibOk');
+  if (btn) { btn.classList.remove('ok'); btn.textContent = T('确定', 'Confirm'); }
 };
-if ($('#calib1')) $('#calib1').onclick = () => setCalibQuick(1);
-if ($('#calib5')) $('#calib5').onclick = () => setCalibQuick(5);
-if ($('#calib10')) $('#calib10').onclick = () => setCalibQuick(10);
+['input', 'change'].forEach(ev => {
+  if ($('#calibLen')) $('#calibLen').addEventListener(ev, () => { unconfirmCalib(); renderCalib(); });
+  if ($('#calibUnit')) $('#calibUnit').addEventListener(ev, () => { unconfirmCalib(); renderCalib(); });
+});
+if ($('#calibOk')) $('#calibOk').onclick = confirmCalib;
 if ($('#chkGroove')) $('#chkGroove').onchange = e => { S.grooveMode = e.target.checked; };
 $('#rClear').onclick = () => {
   S.rulerHist = []; S.rulerLast = null; S.rulerDone = null; S.rulerSeg = null;
   S.calib = null; S.calibLast = null; S.calibMarks = null;
-  S.calibPts = []; S.calibGeo = null;
+  S.calibPts = []; S.calibGeo = null; S.grooveLab = null;
   $('#rulerMsg').textContent = '';
+  const okb = $('#calibOk');
+  if (okb) { okb.classList.remove('ok'); okb.textContent = T('确定', 'Confirm'); }
   renderCalib();
   draw();
 };
