@@ -137,7 +137,6 @@ function resizeCanvas() {
   draw();
 }
 
-
 function fitView() {
   if (!S.img) return;
   S.fit = Math.min(S.cw / S.w, S.ch / S.h);
@@ -1800,7 +1799,6 @@ function updateFileInfo() {
     (S.note ? ` · ${noteText(S.note)}` : '');
 }
 
-
 /* 服务端给的是中文提示（第二阶段才做服务端 i18n）：英文界面按已知形状就地翻译 */
 function noteText(s) {
   if (!s || I18N.lang !== 'en') return s || '';
@@ -2345,7 +2343,6 @@ function renderAnnot() {
   ].join('\n');
 }
 
-
 /* 容差提示：mind 落在 tol 附近的像素才会因为调 tol 改变分类。
    带内占比≈0 就说明这张图调容差不会有任何反应，直接说清楚，别让人在滑块上白试。 */
 function updateTolHint(r) {
@@ -2652,8 +2649,8 @@ async function measureGroove(a, b) {
     S.rulerDone = [a.x, a.y, b.x, b.y];
     if (r.ok === false || r.width_full == null) {
       S.rulerLast = null;
-      $('#rulerMsg').textContent = r.reason || T('没测到明显的沟槽：让线段垂直于刀缝、长度 30px 以上',
-        'No clear groove measured: keep the segment perpendicular to the cut and at least 30 px long');
+      setStatus(r.reason || T('没测到明显的沟槽：让线段垂直于刀缝、长度 30px 以上',
+        'No clear groove measured: keep the segment perpendicular to the cut and at least 30 px long'));
       draw(); return;
     }
     S.rulerLast = r;
@@ -2668,16 +2665,15 @@ async function measureGroove(a, b) {
       // 刀缝只写在画布上（右侧面板不显示），6 秒后跟着线一起淡出
       S.grooveLab = { text: T(`刀缝 ${fmt(wFullA, 1)} px`, `cut ${fmt(wFullA, 1)} px`),
                       a: [a.x, a.y], b: [b.x, b.y] };
-      $('#rulerMsg').textContent = '';
     } else {
       S.grooveLab = null;
-      $('#rulerMsg').textContent = T(`对比度只有 ${Math.round(r.contrast)}，这条不可靠：换个位置重拖，或先放大到 100%`,
-        `Contrast only ${Math.round(r.contrast)} — unreliable; try another spot or zoom in`);
+      setStatus(T(`对比度只有 ${Math.round(r.contrast)}，这条不可靠：换个位置重拖，或先放大到 100%`,
+        `Contrast only ${Math.round(r.contrast)} — unreliable; try another spot or zoom in`));
     }
     S.suggestHold = null;                        // 量到新刀缝了，建议重新算
     updateSuggest(); draw();
     rulerFadeSoon();
-  } catch (err) { $('#rulerMsg').textContent = T('量尺失败：', 'Measurement failed: ') + err.message; }
+  } catch (err) { setStatus(T('量尺失败：', 'Measurement failed: ') + err.message); }
 }
 
 /* ---------------------------------------------------------------- 标尺标定
@@ -2771,11 +2767,10 @@ function addCalibPoint(p) {
     T('第 2 条刻度线的右/下端', '2nd end of mark 2'),
   ];
   if (S.calibPts.length === 4) {
-    $('#rulerMsg').textContent = '';
     computeCalib4();
   } else {
-    $('#rulerMsg').textContent = T(`已点 ${S.calibPts.length}/4，下一个：${names[S.calibPts.length]}`,
-      `${S.calibPts.length}/4 — next: ${names[S.calibPts.length]}`);
+    setStatus(T(`已点 ${S.calibPts.length}/4，下一个：${names[S.calibPts.length]}`,
+      `${S.calibPts.length}/4 — next: ${names[S.calibPts.length]}`));
     renderCalib();
   }
   draw();
@@ -2784,11 +2779,11 @@ function addCalibPoint(p) {
 async function computeCalib4() {
   const [p1, p2, p3, p4] = S.calibPts;
   if (Math.hypot(p2.x - p1.x, p2.y - p1.y) < 8 || Math.hypot(p4.x - p3.x, p4.y - p3.y) < 8) {
-    $('#rulerMsg').textContent = T('同一条刻度线的两点太近：请分别点在这条刻度线的两头',
-      'Two points on the same mark are too close: tap both ends of the mark');
+    setStatus(T('同一条刻度线的两点太近：请分别点在这条刻度线的两头',
+      'Two points on the same mark are too close: tap both ends of the mark'));
     S.calibPts = []; renderCalib(); draw(); return;
   }
-  $('#rulerMsg').textContent = T('正在吸附刻度中心并计算法线距离…', 'Snapping to graduations…');
+  setStatus(T('正在吸附刻度中心并计算法线距离…', 'Snapping to graduations…'));
   try {
     const r = await post('api/scale_snap', {
       id: S.id, res: S.res,
@@ -2801,7 +2796,7 @@ async function computeCalib4() {
     const g = calibGeom4(a1, a2, b1, b2, r.scale);
     if (!g || g.dist < 4) {
       S.calibGeo = null;
-      $('#rulerMsg').textContent = T('两条刻度线重合或太近，请重新点 4 下', 'The two marks overlap or are too close');
+      setStatus(T('两条刻度线重合或太近，请重新点 4 下', 'The two marks overlap or are too close'));
     } else {
       g.snapped = r.snapped || [false, false];
       S.calibGeo = g;
@@ -2812,10 +2807,10 @@ async function computeCalib4() {
         'Some points could not snap to a mark — used raw tap points'));
       if (g.ang > 5) warn.push(T(`两条刻度线夹角 ${fmt(g.ang, 1)}° 偏大，建议重选两端点`,
         `Marks ${fmt(g.ang, 1)}° apart — consider re-tapping`));
-      $('#rulerMsg').textContent = warn.join('；');
+      setStatus(warn.join('；'));
     }
   } catch (err) {
-    $('#rulerMsg').textContent = T('标定失败：', 'Calibration failed: ') + err.message;
+    setStatus(T('标定失败：', 'Calibration failed: ') + err.message);
   }
   renderCalib();
   rulerFadeSoon();
@@ -2830,7 +2825,7 @@ function calibLenMm() {
 }
 
 function renderCalib() {
-  const out = $('#calibOut');
+  const out = $('#rulerMsg');
   if (!out) return;
   const g = S.calibGeo, mm = calibLenMm();
   // 面板只留一行：1 cm = N px（原理说明放右侧小字，别堆在框里）
@@ -2848,18 +2843,17 @@ function confirmCalib() {
   const g = S.calibGeo, mm = calibLenMm();
   const btn = $('#calibOk');
   if (!g || !(g.dist > 0)) {
-    $('#rulerMsg').textContent = T('先在图上点 4 下（两条刻度线各点两端）', 'Tap 4 points on the two marks first');
+    setStatus(T('先在图上点 4 下（两条刻度线各点两端）', 'Tap 4 points on the two marks first'));
     return;
   }
   if (!(mm > 0)) {
-    $('#rulerMsg').textContent = T('先填这段实际长度（cm 或 mm）', 'Enter the real length first');
+    setStatus(T('先填这段实际长度（cm 或 mm）', 'Enter the real length first'));
     return;
   }
   const pxPerMm = g.dist / mm;
   S.calib = { px_per_mm: pxPerMm, px_per_cm: pxPerMm * 10, mm, span: g.dist,
               px_per_mm_full: (g.dist_full || g.dist) / mm, by: 'snap4' };
   if (btn) { btn.classList.add('ok'); btn.textContent = T('✓ 已确定', '✓ Confirmed'); }
-  $('#rulerMsg').textContent = '';
   renderCalib();
   setStatus(T(`标定：1 cm = ${fmt(S.calib.px_per_cm, 1)} px`, `Calibrated: 1 cm = ${fmt(S.calib.px_per_cm, 1)} px`));
 }
@@ -2871,16 +2865,15 @@ async function measureRuler(a, b, keepPoints) {
     S.rulerDone = [a.x, a.y, b.x, b.y];
     if (r.ok === false) {
       S.calibLast = null; S.calibMarks = null; S.calib = null;
-      $('#rulerMsg').textContent = r.reason || T('没认出刻度', 'No ruler marks found');
+      setStatus(r.reason || T('没认出刻度', 'No ruler marks found'));
       renderCalib(); draw(); return;
     }
     S.calibLast = r;
     S.calibMarks = r.centers || [];
-    if (!keepPoints) $('#rulerMsg').textContent = '';
     renderCalib();
     rulerFadeSoon();                    // 线和刻度点 6 秒后淡出，数值留在面板
   } catch (err) {
-    $('#rulerMsg').textContent = T('标定失败：', 'Calibration failed: ') + err.message;
+    setStatus(T('标定失败：', 'Calibration failed: ') + err.message);
   }
 }
 
@@ -2951,7 +2944,6 @@ function clearImageState() {
   const cm = $('#cmp'); if (cm) cm.innerHTML = '';
   const bl = $('#blockList'); if (bl) bl.innerHTML = '';
   const bi = $('#blockInfo'); if (bi) bi.textContent = '—';
-  set('#rulerMsg', '');
   updateSuggest();          // 建议阈值回到占位提示，不再显示上一张图的 n px
   updateKneeHint();
 }
@@ -3582,7 +3574,6 @@ $('#bReset').onclick = () => {
   setStatus(T('已恢复全部块', 'All blocks restored'));
 };
 
-
 $('#blockList').onclick = e => {
   const b = e.target.closest('[data-act="toggle"]');
   if (!b) return;
@@ -4009,7 +4000,6 @@ $('#recList').addEventListener('click', e => {
   if (it) openRecord(it.getAttribute('data-id'));
 });
 
-
 $$('.tabs button').forEach(b => {
   b.onclick = () => {
     $$('.tabs button').forEach(x => x.classList.toggle('on', x === b));
@@ -4384,12 +4374,12 @@ function applyLineFromRuler(px, wFull, wHalf) {
           `⚠️ ${chain} is much wider than a normal cut (2–10 px) — you probably measured inside a square or across a flake.\n` +
           `Set to ${S.line} px anyway (it may erase real removal); measure a thin cut instead.`);
   }
-  $('#rulerMsg').textContent = msg;
+  setStatus(msg);
 }
 $('#rUse').onclick = () => {
   if (!S.rulerLast) {
-    $('#rulerMsg').textContent = T('还没有测量记录：先在图上量一条刀缝',
-      'Nothing measured yet: measure a cut first');
+    setStatus(T('还没有测量记录：先在图上量一条刀缝',
+      'Nothing measured yet: measure a cut first'));
     return;
   }
   const full = S.rulerLast.full_analysis || S.rulerLast.width_analysis;
@@ -4398,7 +4388,7 @@ $('#rUse').onclick = () => {
 };
 $('#rMean').onclick = () => {
   if (!S.rulerHist.length && !S.rulerFull.length) {
-    $('#rulerMsg').textContent = T('还没有可靠的测量记录：先量 1~2 条刀缝', 'No reliable measurements yet: measure one or two cuts first');
+    setStatus(T('还没有可靠的测量记录：先量 1~2 条刀缝', 'No reliable measurements yet: measure one or two cuts first'));
     return;
   }
   const arr = S.rulerFull.length ? S.rulerFull : S.rulerHist.map(v => v * 1.8);
@@ -4418,12 +4408,12 @@ const unconfirmCalib = () => {
   if ($('#calibUnit')) $('#calibUnit').addEventListener(ev, () => { unconfirmCalib(); renderCalib(); });
 });
 if ($('#calibOk')) $('#calibOk').onclick = confirmCalib;
+renderCalib();                      // 打开就是 1 cm = — px
 if ($('#chkGroove')) $('#chkGroove').onchange = e => { S.grooveMode = e.target.checked; };
 $('#rClear').onclick = () => {
   S.rulerHist = []; S.rulerLast = null; S.rulerDone = null; S.rulerSeg = null;
   S.calib = null; S.calibLast = null; S.calibMarks = null;
   S.calibPts = []; S.calibGeo = null; S.grooveLab = null;
-  $('#rulerMsg').textContent = '';
   const okb = $('#calibOk');
   if (okb) { okb.classList.remove('ok'); okb.textContent = T('确定', 'Confirm'); }
   renderCalib();
