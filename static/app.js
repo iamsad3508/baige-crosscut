@@ -3145,7 +3145,7 @@ function syncSampleUI() {
     el.className = 'sitem' + (i === S.selSample ? ' on' : '');
     el.innerHTML = `<span class="chip" style="background:rgb(${s.rgb.join(',')})"></span>
       <span class="rl">${roleName(s.role)}</span>
-      <span class="rgb" title="${T('点一下手动改 RGB', 'Click to edit the RGB')}">RGB ${s.rgb.join(',')}</span>${s.manual ? `<span class="manu">${T('手动', 'manual')}</span>` : ''}
+      <span class="rgbwrap"><span class="rgb" title="${T('点数字改 RGB', 'Click the numbers to edit')}">RGB ${s.rgb.join(',')}</span>${s.manual ? `<span class="manu">${T('手动', 'manual')}</span>` : ''}</span>
       <button class="x" title="${T('删除', 'Delete')}">×</button>`;
     el.onclick = ev => {
       if (ev.target.classList.contains('x')) {
@@ -3186,9 +3186,11 @@ function startSampleEdit(i, span) {
       if (!rgb || rgb.some(v => !isFinite(v) || v < 0 || v > 255)) {
         s.rgb = old;                                  // 格式不对就退回原值
         setStatus(T('RGB 要三个 0~255 的数，例如 172,176,187', 'RGB needs three numbers 0–255, e.g. 172,176,187'));
+      } else if (rgb[0] === old[0] && rgb[1] === old[1] && rgb[2] === old[2]) {
+        /* 数值没改：点开又原样关掉，不算手动，也别白重算一遍 */
       } else {
         s.rgb = rgb;
-        s.manual = true;                              // 手改过 → 界面/导出/报告都标「手动」
+        s.manual = true;                              // 真改了 → 界面/导出/报告都标「手动」
         afterSamplesChanged();
       }
     }

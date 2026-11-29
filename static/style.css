@@ -118,11 +118,12 @@ main{display:flex;height:calc(100% - 52px);min-height:0}
 .sitem.on{border-color:var(--accent);background:var(--accent2)}
 .chip{width:16px;height:16px;border-radius:4px;border:1px solid rgba(0,0,0,.25);flex:0 0 16px}
 .sitem .rl{font-weight:600;width:34px}
-.sitem .rgb{color:var(--ink3);font-variant-numeric:tabular-nums;font-size:11.5px;flex:1}
+.sitem .rgbwrap{flex:1;min-width:0}
+.sitem .rgb{color:var(--ink3);font-variant-numeric:tabular-nums;font-size:11.5px;display:inline-block}
 .sitem .rgb{cursor:text}
 .sitem .rgb:hover{color:var(--ink);text-decoration:underline dotted}
-.sitem .manu{flex:0 0 auto;font-size:10.5px;color:#8a5a00;background:#fff2cc;border:1px solid #f0d48a;border-radius:4px;padding:0 4px}
-.sitem .rgbedit{flex:1;min-width:0;font:inherit;font-size:11.5px;padding:1px 4px;border:1px solid var(--accent);border-radius:4px;background:#fff;color:var(--ink)}
+.sitem .manu{margin-left:5px;flex:0 0 auto;font-size:10.5px;color:#8a5a00;background:#fff2cc;border:1px solid #f0d48a;border-radius:4px;padding:0 4px}
+.sitem .rgbedit{flex:0 0 auto;width:118px;font:inherit;font-size:11.5px;padding:1px 4px;border:1px solid var(--accent);border-radius:4px;background:#fff;color:var(--ink)}
 .sitem .x{border:none;background:transparent;color:var(--ink3);padding:0 2px}
 .sitem .x:hover{color:var(--err)}
 .empty{color:var(--ink3);padding:9px;text-align:center;font-size:11.5px}
@@ -306,3 +307,8 @@ button{white-space:nowrap}
 .guide .glist li::marker{color:var(--accent);font-weight:600}
 .guide .gfoot{margin-top:4px;padding-top:4px;border-top:1px dashed var(--line);color:var(--ink3);font-size:11px}
 .guide.hide{display:none}
+
+/* 标定框：结果在左，右侧一个 × 清空（像选区那样能删） */
+.calibbox{display:flex;align-items:center;gap:6px}
+.calibbox .x{border:none;background:transparent;color:var(--ink3);font-size:15px;line-height:1;padding:0 3px;cursor:pointer;flex:0 0 auto}
+.calibbox .x:hover{color:var(--err)}

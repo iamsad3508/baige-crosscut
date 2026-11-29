@@ -4,11 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>百格分析 — ASTM D3359 / ISO 2409</title>
-<link rel="stylesheet" href="style.css?v=338">
+<link rel="stylesheet" href="style.css?v=339">
 </head>
 <body>
 <div class="topbar">
-  <div class="brand"><span data-i18n="brand.name">百格分析</span><small>ASTM D3359 · ISO 2409</small><small id="verTag" data-i18n-tip="ver.tip" title="页面版本：跟服务端不一致说明浏览器用了缓存" style="margin-left:6px;opacity:.7">v3.0</small></div>
+  <div class="brand"><span data-i18n="brand.name">百格分析</span><small id="verTag" data-i18n-tip="ver.tip" title="页面版本：跟服务端不一致说明浏览器用了缓存" style="margin-left:6px;opacity:.7">v3.0</small></div>
   <button id="btnOpen" data-i18n="btn.open">打开图片</button>
   <input id="fileInput" type="file" accept="image/*,.dng,.DNG,.raw,.cr2,.nef,.arw" hidden>
   <button id="btnCalc" class="primary" data-i18n="btn.calc">▶ 计算</button>
@@ -169,7 +169,10 @@
           <button id="rZoom" data-i18n="rz.zoom">放大到 100%</button>
           <button id="rFit" class="ghost" data-i18n="rz.fit">适应窗口</button>
         </div>
-        <div class="tips" id="rulerMsg" style="margin-top:4px;font-size:12px"></div>
+        <div class="tips calibbox" style="margin-top:4px;font-size:12px">
+          <div id="rulerMsg" style="flex:1;min-width:0"></div>
+          <button id="rClear" class="x" data-i18n-tip="ruler.clear.tip" title="清空标定" data-i18n="ruler.clear.x">×</button>
+        </div>
         <div class="row tight" style="margin-top:6px">
           <label class="muted" for="calibLen" style="flex:0 0 auto" data-i18n="calib.len">这段实际长度</label>
           <input id="calibLen" type="number" min="0" step="1" inputmode="decimal" placeholder="—" style="width:62px">
@@ -178,7 +181,6 @@
             <option value="mm">mm</option>
           </select>
           <button id="calibOk" class="primary" data-i18n="calib.ok">确定</button>
-          <button id="rClear" class="ghost" data-i18n="ruler.clear">清空</button>
         </div>
         <details style="display:none" aria-hidden="true">
           <summary class="muted" style="cursor:pointer;font-size:11.5px" data-i18n="ruler.groove.h">顺便量刀缝（平时不用）</summary>
@@ -263,8 +265,8 @@
     </div>
   </aside>
 </main>
-<script src="i18n.js?v=338"></script>
-<script src="app.js?v=338"></script>
+<script src="i18n.js?v=339"></script>
+<script src="app.js?v=339"></script>
 <!-- 后台在算什么：左下角常驻，带秒数（用户看不到这个就会以为挂掉了）。
      放在提示条上方 52px，别压 #hint（bottom:12px 高 31px）。 -->
 <style>
