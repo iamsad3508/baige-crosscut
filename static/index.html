@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>百格分析 — ASTM D3359 / ISO 2409</title>
-<link rel="stylesheet" href="style.css?v=325">
+<link rel="stylesheet" href="style.css?v=327">
 </head>
 <body>
 <div class="topbar">
@@ -19,14 +19,14 @@
     <input type="checkbox" id="chkSemi" checked> <span data-i18n="chk.semi">半自动</span>
   </label>
 
-  <label class="switch" data-i18n-tip="chk.roinative.tip" title="只把选区那一块按原图像素分析（不降到 6MP）：小选区更细、更快、更省内存；刀缝阈值仍按画布口径">
+  <label class="switch" data-i18n-tip="chk.roinative.tip" title="只把选区那一块按原图像素分析（不降到 6MP）：小选区更细、更快、更省内存；忽略刀缝宽度仍按画布口径">
     <input type="checkbox" id="chkRoiNative" checked> <span data-i18n="chk.roinative">选区原生</span>
   </label>
   <label class="switch" data-i18n-tip="chk.detail.tip" title="勾上才显示判定余量、露底厚度分布、色差/容差敏感性、每选区像素构成等明细；关着只给总判级 + 每个选区的脱落率与判级 + 合计">
     <input type="checkbox" id="chkDetail"> <span data-i18n="chk.detail">诊断明细</span>
   </label>
   <div class="spacer"></div>
-  <button id="warnPill" class="warnpill" style="display:none" title="" data-i18n="pill.knee">⚠ 判法没定出 k</button>
+  <button id="warnPill" class="warnpill" style="display:none" title="" data-i18n="pill.knee">⚠ 判法没定出刀缝宽度</button>
 </div>
 
 <div id="drawer" class="drawer">
@@ -82,7 +82,10 @@
     <!-- ============ 框选 ============ -->
     <div class="pane on" id="pane-roi">
       <div class="sect">
-        <h4 data-i18n="roi.h">选区</h4>
+        <div class="row tight" style="justify-content:space-between">
+          <h4 style="margin:0" data-i18n="roi.h">选区</h4>
+          <span class="muted" style="font-size:11px;flex:1 1 auto;text-align:right" data-i18n="roi.side">图上拖出划格区，可拖多个</span>
+        </div>
         <div class="roilist" id="roiList"><div class="empty" data-i18n="roi.empty">还没有选区：在图上拖出划格区</div></div>
         <div class="row" style="margin-top:8px">
           <button id="btnClearRoi" data-i18n="roi.clear">清空全部</button>
@@ -110,7 +113,10 @@
     <!-- ============ 吸色 ============ -->
     <div class="pane" id="pane-pick">
       <div class="sect">
-        <h4 data-i18n="pick.h">颜色样本（点颜色可选中）</h4>
+        <div class="row tight" style="justify-content:space-between">
+          <h4 style="margin:0" data-i18n="pick.h">颜色样本</h4>
+          <span class="muted" style="font-size:11px;flex:1 1 auto;text-align:right" data-i18n="pick.side">点色块可选中，再改它的类型</span>
+        </div>
         <div class="samples" id="sampleList"><div class="empty" data-i18n="pick.empty">还没有样本：图上点一下完好漆膜，再点一下露底基材</div></div>
         <div class="row tight" style="margin-top:6px">
           <button id="sCoat" data-i18n="pick.coat">设为漆膜</button>
@@ -146,7 +152,7 @@
         <div class="tips" style="margin-top:6px" data-i18n="tips.body">
           <b>① 容差</b>：先留「自动」。未分类 &gt;10% 说明容差太小或颜色没吸全；<br>
           <b>② 露底纯度</b>：反光或边缘模糊时调到 <b>0.75</b>；<br>
-          <b>③ 刀缝阈值</b>：量一条刀缝或看厚度分布（1-3px 占多数时调大 2~3）。
+          <b>③ 忽略刀缝宽度</b>：量一条刀缝，厚度分布里 1–3 px 占多数时把宽度调大 2~3。
         </div>
       </details>
     </div>
@@ -157,13 +163,13 @@
       <div class="sect">
         <div class="row tight" style="justify-content:space-between">
           <h4 style="margin:0" data-i18n="ruler.h">刀缝量尺</h4>
-          <span class="muted" style="font-size:11px" data-i18n="ruler.hint_short">在图上横跨刀缝拖一段</span>
+          <span class="muted" style="font-size:11px" data-i18n="ruler.hint_short">横跨刀缝拖一段，≥30 px</span>
         </div>
         <div class="row tight" style="margin-bottom:6px;display:none" aria-hidden="true">
           <button id="rZoom" data-i18n="rz.zoom">放大到 100%</button>
           <button id="rFit" class="ghost" data-i18n="rz.fit">适应窗口</button>
         </div>
-        <div class="tips" id="rulerMsg" style="margin-top:4px" data-i18n="ruler.msg">垂直于刀缝拖一小段（≥30px）。</div>
+        <div class="tips" id="rulerMsg" style="margin-top:4px" data-i18n="ruler.msg"></div>
         <div class="row" style="margin-top:6px">
           <button id="rUse" data-i18n="ruler.use">用测量值</button>
           <button id="rMean" data-i18n="ruler.mean">用平均值</button>
@@ -172,7 +178,7 @@
       </div>
 
       <div class="sect">
-        <h4 data-i18n="line.h">忽略细线宽度（刀缝阈值）</h4>
+        <h4 data-i18n="line.h">忽略刀缝宽度</h4>
         <div class="row">
           <input type="range" id="rngLine" min="1" max="25" step="1" value="1">
           <input type="number" id="numLine" min="1" max="60" step="1" value="1">
@@ -181,7 +187,7 @@
         <div class="row tight">
           <label class="muted" for="selExmode" style="flex:0 0 auto" data-i18n="line.mode">刀缝判法</label>
           <select id="selExmode" style="flex:1 1 auto" data-i18n-tip="mode.tip"
-                  title="按块数回落：自动扫 k；按露底分布：按厚度分布；按标准百格：自动识别完整百格并按上方刀缝阈值扣刀缝（崩边计入脱落）">
+                  title="按块数回落：自动试不同刀缝宽度；按露底分布：按露底厚度分布；按标准百格：自动认线围格并扣掉刀缝宽度（崩边计入脱落）">
             <option value="auto_blk" data-i18n="mode.auto">按块数回落</option>
             <option value="width" data-i18n="mode.width">按露底分布</option>
             <option value="grid" data-i18n="mode.grid">按标准百格</option>
@@ -201,12 +207,13 @@
       <div class="sect">
         <div class="row tight" style="justify-content:space-between">
           <h4 style="margin:0" data-i18n="annot.h">点块确认</h4>
-          <button id="bReset" class="ghost" data-i18n="annot.reset">全部恢复</button>
+          <span class="muted" style="font-size:11px;flex:1 1 auto;text-align:right" data-i18n="annot.side">点块号排除误判，再点恢复</span>
         </div>
         <div class="row tight" style="margin-top:6px">
           <label class="switch" data-i18n-tip="annot.chk.tip" title="勾上：算完自动列块并画块号与轮廓；取消：不显示、不计算">
             <input type="checkbox" id="chkBlocks" checked> <span data-i18n="annot.chk">图上显示块号</span>
           </label>
+          <button id="bReset" class="ghost" data-i18n="annot.reset">全部恢复</button>
         </div>
         <div class="muted" data-i18n="annot.tips" style="margin-top:4px">点图上的块号排除误判刀缝，再点恢复。</div>
       </div>
@@ -241,8 +248,8 @@
     </div>
   </aside>
 </main>
-<script src="i18n.js?v=325"></script>
-<script src="app.js?v=325"></script>
+<script src="i18n.js?v=327"></script>
+<script src="app.js?v=327"></script>
 <!-- 后台在算什么：左下角常驻，带秒数（用户看不到这个就会以为挂掉了）。
      放在提示条上方 52px，别压 #hint（bottom:12px 高 31px）。 -->
 <style>

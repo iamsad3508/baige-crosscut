@@ -1626,7 +1626,7 @@ def _analyze_core(sess: Session, req, ruler_hist=None, auto_warn="", ruler_full=
                                     req.mode, False, px_out)
             if (req.mode == "width" and 0.15 < pct_k < 5.0 and pct_k2 < 0.6 * pct_k
                     and cc.astm_class(pct_k) != cc.astm_class(pct_k2)):
-                lines.append(L("· 按建议 k=%d 排完还剩 %.2f%%（%s），几乎都卡在划线交叉点上；"
+                lines.append(L("· 按建议 %d px 排完还剩 %.2f%%（%s），几乎都卡在划线交叉点上；"
                                "交叉点比缝身宽 2 px 左右，把 k 提到 %d 就变 %.2f%%（%s）。"
                                "肉眼判级更接近后者。",
                                "· With the suggested k=%d, %.2f%% (%s) is left, almost all of it on cut "
@@ -1692,9 +1692,9 @@ def _analyze_core(sess: Session, req, ruler_hist=None, auto_warn="", ruler_full=
             "px_out": round(px_out, 4),                # 视图 px → wire px
             "k_px": int(k_view),                       # 实际用于开运算的视图像素
             "k_wire": int(req.line_px),
-            "note": (L("已启用「选区原生像素」：只分析框内 %.2f MP，未降采样（k 仍按画布/6MP 口径）",
+            "note": (L("已启用「选区原生像素」：只分析框内 %.2f MP，未降采样（刀缝宽度仍按画布/6MP 口径）",
                        "native-region pixels enabled: only %.2f MP inside the box is analysed, no "
-                       "downscaling (k still in canvas/6MP units)",
+                       "downscaling (cut width still in canvas/6MP units)",
                        view.work["size"][0] * view.work["size"][1] / 1e6)) if view.native else "",
         },
         "credible": _ok, "unreliable": _why, "algo": ALGO_VERSION,
@@ -2338,9 +2338,9 @@ def knee(req: KneeReq):
         if sig:
             cur, prev, d = sig[-1]
             best_a = cur
-            why_a = L("k=%d：再降到 %d，露底会从 %.2f%% 涨到 %.2f%%（+%.2f 个百分点，块数 %d→%d）；"
+            why_a = L("刀缝宽度 %d px：再降到 %d px，露底会从 %.2f%% 涨到 %.2f%%（+%.2f 个百分点，块数 %d→%d）；"
                       "再往上调就只是慢慢收缩",
-                      "k=%d: one step down to %d makes the bare area jump from %.2f%% to %.2f%% "
+                      "width %d px: one step down to %d px makes the bare area jump from %.2f%% to %.2f%% "
                       "(+%.2f pp, blocks %d→%d); going up only shrinks slowly",
                       cur["k"], prev["k"], cur["pct"], prev["pct"], d, cur["n"], prev["n"])
 
@@ -2370,10 +2370,10 @@ def knee(req: KneeReq):
                 while i + 1 < len(levels) and (levels[i - 1]["pct"] - levels[i]["pct"]) >= 2.0:
                     i += 1
                 best_c = levels[i]
-                why_c = L("块数峰值 %d（k=%d）→ 第一档回落到 25%%（≤%.0f 块）是 k=%d（%d 块）；"
-                          "再看露底：进这一档掉了 %.2f 个百分点，%s → 取 k=%d（%d 块，露底 %.2f%%）",
-                          "peak %d blocks (k=%d) → first step within 25%% (≤%.0f blocks) is k=%d (%d blocks); "
-                          "bare area drops %.2f pp into it, %s → using k=%d (%d blocks, bare %.2f%%)",
+                why_c = L("块数峰值 %d（刀缝宽度 %d px）→ 第一档回落到 25%%（≤%.0f 块）是 %d px（%d 块）；"
+                          "再看露底：进这一档掉了 %.2f 个百分点，%s → 取 %d px（%d 块，露底 %.2f%%）",
+                          "peak %d blocks (width %d px) → first step within 25%% (≤%.0f blocks) is %d px (%d blocks); "
+                          "bare area drops %.2f pp into it, %s → using %d px (%d blocks, bare %.2f%%)",
                           peak, levels[pk]["k"], 0.25 * peak, levels[k0]["k"], levels[k0]["n"],
                           (levels[k0 - 1]["pct"] - levels[k0]["pct"]) if k0 else 0.0,
                           L("继续降", "still falling") if i != k0 else L("已经走平", "levelled off"),
@@ -2393,18 +2393,18 @@ def knee(req: KneeReq):
             pct1 = rows[0]["pct"] if rows else 0.0
             cand = next((x for x in rows if x["k"] >= int(sug)), rows[-1] if rows else None)
             if cand is not None and cand["pct"] <= 0.05 * max(1e-9, pct1):
-                why_sug = L("；但按建议 k=%d 排完只剩 %.2f%%（会把真实脱落一起删掉），不给",
-                            "; but excluding at the suggested k=%d leaves only %.2f%% (real removal deleted), "
+                why_sug = L("；但按建议 %d px 排完只剩 %.2f%%（会把真实脱落一起删掉），不给",
+                            "; but excluding at the suggested %d px leaves only %.2f%% (real removal deleted), "
                             "so it is not offered", cand["k"], cand["pct"])
                 sug = None
         if sug and sug > 1:
             cand = next((x for x in rows if x["k"] >= int(sug)), rows[-1])
             best_c = cand
             k_from = "suggest"
-            why_c = L("%s；改用露底厚度分布给的建议 k=%d（%s，露底 %.2f%%）。"
-                      "这只是个兜底值，建议在曲线上点一档确认。",
-                      "%s; fell back to the bare-thickness suggestion k=%d (%s, bare %.2f%%). "
-                      "That is only a fallback — confirm it by clicking a row on the curve.",
+            why_c = L("%s；改用露底厚度分布给的建议 %d px（%s，露底 %.2f%%）。"
+                      "这只是个兜底值，建议在表里点一行确认。",
+                      "%s; fell back to the bare-thickness suggestion of %d px (%s, bare %.2f%%). "
+                      "That is only a fallback — confirm it by clicking a row in the table.",
                       why_c or L("块数没回落", "block count did not step down"),
                       cand["k"], L(sug_src, ({"按露底厚度": "from bare thickness",
                                               "量尺全宽": "from the measured full width"}.get(sug_src, sug_src))) or L("按露底厚度", "from bare thickness"),
@@ -2433,7 +2433,7 @@ def knee(req: KneeReq):
     same_band = len(class_span) <= 1
     _rule_name = (L("按块数回落", "by block count") if req.rule == "count"
                   else L("按露底分布", "by bare area"))
-    _scan = L("已扫 k=1…%d（%s）", "scanned k=1…%d (%s)", int(req.k_max), _rule_name)
+    _scan = L("已试 1…%d px（%s）", "tried 1…%d px (%s)", int(req.k_max), _rule_name)
     warn = ""
     if pick is None:
         _pk, _last = None, None
@@ -2448,29 +2448,29 @@ def knee(req: KneeReq):
                      "colour is wrong / the tolerance too small. Check the unclassified share; if it is high, "
                      "re-sample the substrate.", _scan)
         elif area_boundary:
-            warn = L("⚠ %s：露底曲线一路只升不降，最大档 k=%d 只是扫描上限、不算台阶 → 没定出 k。"
-                     "现在沿用 k=%s px；这类图（大面积成片脱落）到量尺页量一条刀缝更稳。",
-                     "⚠ %s: the bare-area curve only rises, so the largest k=%d is just the scan limit, not a "
-                     "step — no k was derived. Keeping k=%s px; for images like this (large sheet removal) "
+            warn = L("⚠ %s：露底曲线一路只升不降，最大档 %d px 只是试探上限、不算台阶 → 没定出刀缝宽度。"
+                     "现在沿用 %s px；这类图（大面积成片脱落）到量尺页量一条刀缝更稳。",
+                     "⚠ %s: the bare-area curve only rises, so the largest %d px is just the trial limit, not a "
+                     "step — no cut width was derived. Keeping %s px; for images like this (large sheet removal) "
                      "measuring a cut on the ruler tab is safer.",
                      _scan, int(req.k_max), int(req.line_px))
         else:
-            _span = (L("k=1…%d 全程都是 %s，k 取哪个都不改判级", "every k from 1 to %d stays %s, so the exact k "
-                                                              "does not change the grade",
+            _span = (L("1…%d px 全程都是 %s，刀缝宽度取哪个都不改判级", "every width from 1 to %d px stays %s, so "
+                                                              "the exact width does not change the grade",
                        rows[-1]["k"] if rows else 0, class_span[0]) if same_band
-                     else L("这条曲线跨 %s~%s（k=1…%d），k 必须用量尺定，别凭猜",
-                            "the curve spans %s–%s (k=1…%d), so k has to be measured",
+                     else L("这条曲线跨 %s~%s（1…%d px），刀缝宽度必须用量尺量，别凭猜",
+                            "the curve spans %s–%s (1…%d px), so the width has to be measured",
                             class_span[0], class_span[-1], rows[-1]["k"] if rows else 0))
-            _cnt = (L("块数峰值 %d 块（k=%d），到 k=%d 还有 %d 块，要 ≤%d 才算回落；露底分布也没给出建议",
-                      "block count peaks at %d (k=%d) and is still %d at k=%d (needs ≤%d to count as a fall); "
+            _cnt = (L("块数峰值 %d 块（%d px），到 %d px 还有 %d 块，要 ≤%d 才算回落；露底分布也没给出建议",
+                      "block count peaks at %d (%d px) and is still %d at %d px (needs ≤%d to count as a fall); "
                       "the bare distribution gives no suggestion",
                       _pk["n"], _pk["k"], _last["k"], _last["n"], max(1, int(round(_pk["n"] * 0.25)))
                       if isinstance(_pk, dict) and _last else 0)
                     if (_pk and _last) else
                     L("块数一直没回落，露底分布也没给出建议", "no fall in block count, no bare suggestion"))
-            warn = L("⚠ %s：%s → 没定出 k。现在沿用 k=%s px；请到量尺页量一条刀缝，或在 k 曲线里手点一档——%s。",
-                     "⚠ %s: %s — no k was derived. Keeping k=%s px; measure a cut on the ruler tab, or click a "
-                     "row in the k curve — %s.",
+            warn = L("⚠ %s：%s → 没定出刀缝宽度。现在沿用 %s px；请到量尺页量一条刀缝，或在下表里点一行——%s。",
+                     "⚠ %s: %s — no cut width was derived. Keeping %s px; measure a cut on the ruler tab, or "
+                     "click a row in the table below — %s.",
                      _scan, _cnt, int(req.line_px), _span)
     return {"ok": True, "rows": rows, "k_from": k_from,
             "k": pick["k"] if pick else None,
@@ -3421,7 +3421,7 @@ def _report_html(D):
         "<div class=\"kv\"><b>%s</b>%d×%d → %d×%d</div>"
         % (L("图片 / 分析尺寸", "Image / analysis size"), D["size"][0], D["size"][1], D["ana"][0], D["ana"][1]),
         "<div class=\"kv\"><b>%s</b>%s</div>" % (L("判法", "Groove rule"), esc(D["mode"])),
-        "<div class=\"kv\"><b>%s</b>%d px</div>" % (L("刀缝宽度 k", "Cut width k"), D["k"]),
+        "<div class=\"kv\"><b>%s</b>%d px</div>" % (L("刀缝宽度", "Cut width"), D["k"]),
         (("<div class=\"kv\"><b>%s</b>%s (%s×%s)</div>"
           % (L("有效完整格", "Complete cells"), D["grid"]["cells"],
              D["grid"].get("cols"), D["grid"].get("rows"))) if D.get("grid") else ""),
@@ -3515,7 +3515,7 @@ def _report_pdf(D):
               % (D["size"][0], D["size"][1], D["ana"][0], D["ana"][1])),
              (L("判法", "Groove rule"),
               ((D["mode"] + L("（%s 格）", " (%s cells)")) % D["grid"]["cells"]) if D.get("grid") else D["mode"]),
-             (L("刀缝宽度 k", "Cut width k"), "%d px" % D["k"]),
+             (L("刀缝宽度", "Cut width"), "%d px" % D["k"]),
              (L("颜色容差", "Colour tolerance"), "%.1f" % D["tol"]),
              (L("露底纯度", "Bare purity"), "%.2f" % D["purity"]),
              (L("算法版本", "Algorithm"), "v%s" % D["algo"])]

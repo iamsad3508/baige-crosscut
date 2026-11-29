@@ -491,8 +491,8 @@ function refreshGmK() {
   const t = $('#gmKInherit');
   if (t) {
     t.textContent = on
-      ? T(`沿用「忽略细线宽度」= ${S.line} px（在「量尺」页改这个数）`,
-          `same as the cut threshold = ${S.line} px (change it on the ruler tab)`)
+      ? T(`沿用「忽略刀缝宽度」= ${S.line} px（在「量尺」页改这个数）`,
+          `same as the ignored cut width = ${S.line} px (change it on the ruler tab)`)
       : '';
   }
 }
@@ -1895,8 +1895,8 @@ function markLineSrc(src) {
   el.textContent = '（' + T(x[0], x[1]) + '）';
   el.style.color = (S.lineSrc === 'keep' || S.lineSrc === 'default' || S.lineSrc === 'fallback') ? '#d29922' : '';
   el.title = (S.lineSrc === 'keep' || S.lineSrc === 'default' || S.lineSrc === 'fallback')
-    ? T('这个宽度不是算法算出来的，请到量尺页量一条刀缝，或在 k 曲线里点一档',
-        'This width was not derived — measure a cut on the ruler tab, or click a row in the k curve')
+    ? T('这个宽度不是算法算出来的，请到量尺页量一条刀缝，或在「刀缝宽度」表里点一行',
+        'This width was not derived — measure a cut on the ruler tab, or click a row in the cut-width table')
     : '';
 }
 function setBlocksBusy(b) { S.blocksBusy = b; refreshCalcBtn(); }
@@ -1935,36 +1935,8 @@ function renderKnee() {
   const el = $('#kneeInfo'); if (!el) return;
   if (S.exmode === 'grid') { el.innerHTML = ''; try { renderKneeWarn(); } catch (_) {} return; }
   if (S.exmode === 'width') {
-    // 按露底分布：不铺整张表，但必须说清「扫了没有 / 定出没有」——否则用户看到 k=1 会以为算出来了
-    const ok = S.knee && S.knee.rows && S.knee.rows.length && S.knee.rule === 'area';
-    el.innerHTML = ok
-      ? '<b>' + T('k 曲线', 'k curve') + '</b>' + T('（已扫 k=1…16，按露底分布）',
-          ' (scanned k=1…16, by bare area)') + '：'
-        + (S.knee.derived
-            ? T('定出 k=' + S.knee.k + '，当前用的就是它', `derived k=${S.knee.k}; that is what is being used`)
-            : '<span style="color:#d29922">' + T('没定出 k（曲线一路只升不降，最大档只是扫描上限）——当前 k='
-                + S.line + ' px 是沿用的值', 'no k derived (the curve only rises, so its largest step is just the '
-                + 'scan limit) — the current ' + S.line + ' px is inherited') + '</span>')
-        + T('。要看整张表或手点一档，切到「按块数回落」。', '. Switch to “by block count” to see the whole table '
-            + 'or pick a row by hand.')
-      : T('按露底分布这条判法不扫 k 曲线：'
-          + (S.lineSrc === 'suggest' ? '刀缝用服务器按露底厚度给的建议值 ' + S.line + ' px（可自己改）'
-             : S.lineSrc === 'fallback' ? '服务器给不出可信阈值（照建议会把真实脱落删掉），先用 ' + S.line + ' px'
-             : S.lineSrc === 'manual' ? '刀缝用你手设的 ' + S.line + ' px'
-             : S.lineSrc === 'ruler' ? '刀缝用你量尺量的 ' + S.line + ' px'
-             : '刀缝是 ' + S.line + ' px（没量过、也不是算出来的）')
-          + '；要看整张表或手点一档，切到「按块数回落」。',
-          '“By bare area” does not scan the k curve: '
-          + (S.lineSrc === 'suggest' ? 'the cut width is the server suggestion from bare thickness, '
-                + S.line + ' px (you can change it)'
-             : S.lineSrc === 'fallback' ? 'no trustworthy threshold could be derived (following it would delete '
-                + 'real removal), so ' + S.line + ' px is used'
-             : S.lineSrc === 'manual' ? 'the cut width is your hand-set ' + S.line + ' px'
-             : S.lineSrc === 'ruler' ? 'the cut width is your measured ' + S.line + ' px'
-             : 'the cut width is ' + S.line + ' px (never measured, not derived)')
-          + '. Switch to “by block count” to see the whole table or pick a row by hand.');
-    try { renderKneeWarn(); } catch (_) {}
-    return;
+    // 判法说明已经写在「刀缝判法」下面那行小字里，这里不再重复长段落
+    el.innerHTML = ''; try { renderKneeWarn(); } catch (_) {} return;
   }
   if (!S.knee || !S.knee.rows) { el.textContent = ''; return; }
   const autoNow = (S.exmode === 'auto' || S.exmode === 'auto_blk');
@@ -1974,29 +1946,29 @@ function renderKnee() {
     const on = r.k === S.line;
     return '<div class="krow' + (on ? ' on' : '') + '" data-k="' + r.k + '" style="cursor:pointer;padding:1px 4px;border-radius:3px;'
       + (on ? 'background:rgba(88,166,255,.18);color:#8cc8ff;font-weight:600' : '') + '">'
-      + (on ? '▶ ' : '&nbsp;&nbsp;') + 'k=' + String(r.k).padStart(2) + T('   块 ', '  blocks ')
+      + (on ? '▶ ' : '&nbsp;&nbsp;') + String(r.k).padStart(2) + ' px' + T('   块 ', '  blocks ')
       + String(r.n).padStart(3) + T('   露底 ', '  bare ') + r.pct.toFixed(2) + '%</div>';
   }).join('');
-  const label = isGrid ? T('k 曲线（刀宽）', 'k curve (blade)')
-    : (S.exmode === 'auto_blk') ? T('按块数回落', 'By block count') : T('按露底分布', 'By bare area');
+  const label = isGrid ? T('刀缝宽度与块数', 'Cut width vs. blocks')
+    : (S.exmode === 'auto_blk') ? T('刀缝宽度与块数', 'Cut width vs. blocks') : T('按露底分布', 'By bare area');
   el.innerHTML = (isGrid
-      ? '<b>' + T('k 曲线（当前刀宽 ' + S.line + ' px）', 'k curve (blade ' + S.line + ' px)') + '</b>'
-        + T('：每行的 k 就是刀缝阈值＝刀宽，点一行就把它设成刀宽（橙色带随之变宽），格网立刻重算。'
-            + (S.knee.derived ? '自动判法建议 k=' + S.knee.k + '。' : '自动判法没定出 k，自己挑一档。'),
-            ': each row is a cut threshold ＝ blade width — click one to use it; the grid recomputes. '
-            + (S.knee.derived ? 'The automatic rule suggests k=' + S.knee.k + '.'
-                              : 'The automatic rule derived no k; pick a row yourself.'))
+      ? '<b>' + T('刀缝宽度与块数（当前 ' + S.line + ' px）', 'Cut width vs. blocks (now ' + S.line + ' px)') + '</b>'
+        + T('：点一行就用该宽度（橙色带随之变宽），格网立刻重算。'
+            + (S.knee.derived ? '算法建议 ' + S.knee.k + ' px。' : '算法没给出建议，自己挑一行。'),
+            ': click a row to use that width; the grid recomputes at once. '
+            + (S.knee.derived ? 'Algorithm suggests ' + S.knee.k + ' px.' : 'No suggestion was derived; pick a row.'))
       : autoNow
       ? (S.knee.derived
-          ? '<b>' + label + T('：k=', ': k=') + S.knee.k + '</b>' + T('（', ' (') + (S.knee.why || '') + T('）', ')')
-          : '<b style="color:#d29922">' + label + T('：没定出 k</b>', ': no k could be derived</b>')
+          ? '<b>' + label + T('：', ': ') + S.knee.k + ' px</b>' + T('（', ' (') + (S.knee.why || '') + T('）', ')')
+          : '<b style="color:#d29922">' + label + T('：没定出</b>', ': no width derived</b>')
             + T('（', ' (') + (S.knee.why || '') + T('）—— 下面 ▶ 是沿用的 ' + S.line + ' px，不是算出来的',
                 ') — the ▶ row below is the inherited ' + S.line + ' px, not a derived value'))
-      : '<b>' + T('k 曲线', 'k curve') + '</b>' + T('（自动值 k=' + (S.knee.k || '—') + '，当前按你设的宽度 ' + S.line + ' 算；点下面任意一档就改用它）',
-          ` (auto k=${S.knee.k || '—'}, currently using your width ${S.line}; click any row below to switch to it)`))
+      : '<b>' + T('刀缝宽度与块数', 'Cut width vs. blocks') + '</b>'
+        + T('（建议 ' + (S.knee.k || '—') + ' px，当前按你设的 ' + S.line + ' px；点下面任意一行就改用它）',
+          ` (suggested ${S.knee.k || '—'} px, currently using your ${S.line} px; click any row below to switch)`))
     + '<div style="margin-top:6px;font-size:11.5px;line-height:1.5">' + rows + '</div>'
     + '<div style="opacity:.65;font-size:11px;margin-top:2px">'
-    + T('点任意一行 = 用该档当刀缝（▶ 是当前用的）', 'Click any row = use that width as the cut threshold (▶ marks the current one)')
+    + T('点任意一行 = 用它当刀缝宽度（▶ 是当前用的）', 'Click any row = use that cut width (▶ marks the current one)')
     + '</div>';
   el.querySelectorAll('.krow').forEach(d => {
     d.onclick = () => { setLine(+d.dataset.k); renderKnee(); };
@@ -2011,10 +1983,10 @@ function updateKneeHint() {
   if (S.knee && S.knee.rows && S.knee.rows.length) { renderKnee(); return; }
   if (S.exmode === 'width') { renderKnee(); return; }             // 按露底分布：统一由 renderKnee 出一句“扫没扫/定没定”
   el.innerHTML = '<span style="opacity:.65">'
-    + T('k 曲线：框好选区、吸完两个颜色（或打开已有记录）就会自动扫一次（约 4 秒）；'
-      + '这里会列出 k=1…16 的块数和露底，点任意一档可直接用它。',
-      'k curve: once a region is framed and two colours are sampled (or a record is opened) it is scanned '
-      + 'automatically (~4 s). It lists block count and bare area for k=1…16; click a row to use it.')
+    + T('框好选区、吸好两个颜色（或打开已有记录）后会自动试一遍 1…16 px 的刀缝宽度；'
+      + '这里列出各档的块数与露底，点任意一行就用它。',
+      'Once a region is framed and two colours are sampled (or a record is opened), cut widths from 1 to '
+      + '16 px are tried automatically. Each row shows the block count and bare area; click one to use it.')
     + '</span>';
 }
 
@@ -2029,8 +2001,8 @@ async function ensureKnee(force) {
       S.line = S.knee.k;
       if ($('#rngLine')) $('#rngLine').value = Math.min(25, S.line);
       if ($('#numLine')) $('#numLine').value = S.line;
-      setStatus(T('按块数回落：k=' + S.knee.k + '（已按判法重设刀缝）',
-        `By block count: k=${S.knee.k} (cut threshold reset by the method)`));
+      setStatus(T('按块数回落：刀缝宽度 ' + S.knee.k + ' px（已按判法重设）',
+        `By block count: cut width ${S.knee.k} px (reset by the rule)`));
     }
     renderKnee();
     return true;
@@ -2038,7 +2010,7 @@ async function ensureKnee(force) {
   if (kneeBusy) return false;
   kneeBusy = true;
   try {
-    setStatus(T('自动定刀缝：正在扫 k=1…15（约 4 秒）…', 'Auto cut width: scanning k=1…15 (~4 s)…'));
+    setStatus(T('自动定刀缝：正在试 1…15 px 的刀缝宽度…', 'Auto cut width: trying widths 1–15 px…'));
     const r = await post('api/knee', { ...payload(), mode: 'width', k_max: 16, rule });
     if (!r.ok) { setStatus(r.reason || T('自动定刀缝失败', 'Automatic cut width failed')); return false; }
     // derived=false 表示算法没定出 k：这时表里 ▶ 那档只是"当前沿用"的宽度，
@@ -2059,13 +2031,13 @@ async function ensureKnee(force) {
       let pk0 = rows0[0]; for (const x of rows0) if (pk0 && x.n > pk0.n) pk0 = x;
       const last0 = rows0[rows0.length - 1];
       const hit0 = rows0.find(x => x.k === r.k_wire) || {};
-      S.kneeWarn = T('⚠ 按块数回落没找到台阶（块数峰值 ' + (pk0 ? pk0.n : '?') + '，到 k=' + (last0 ? last0.k : '?')
-        + ' 还有 ' + (last0 ? last0.n : '?') + ' 块）→ 已改用露底分布的建议 k=' + r.k_wire
+      S.kneeWarn = T('⚠ 按块数回落没找到台阶（块数峰值 ' + (pk0 ? pk0.n : '?') + '，刀缝宽度到 ' + (last0 ? last0.k : '?')
+        + ' px 还有 ' + (last0 ? last0.n : '?') + ' 块）→ 已改用露底分布的建议 ' + r.k_wire
         + (hit0.pct != null ? '（露底 ' + hit0.pct.toFixed(2) + '%）' : '')
         + '。这是兜底值，请在下面曲线点一档确认。',
         '⚠ No step found by block count (peak ' + (pk0 ? pk0.n : '?') + ' blocks, still '
-        + (last0 ? last0.n : '?') + ' blocks at k=' + (last0 ? last0.k : '?') + ') → fell back to the '
-        + 'bare-distribution suggestion k=' + r.k_wire
+        + (last0 ? last0.n : '?') + ' blocks at ' + (last0 ? last0.k : '?') + ' px) → fell back to the '
+        + 'bare-distribution suggestion of ' + r.k_wire
         + (hit0.pct != null ? ' (bare ' + hit0.pct.toFixed(2) + '%)' : '')
         + '. That is a fallback: confirm it by clicking a row in the curve below.');
     } else if (autoMode && rule === 'count' && !r.k_wire) {
@@ -2074,15 +2046,15 @@ async function ensureKnee(force) {
         let pk = rows[0]; for (const x of rows) if (x.n > pk.n) pk = x;
         const last = rows[rows.length - 1];
         const thr = Math.round(pk.n * 0.25);
-        S.kneeWarn = T('⚠ 按块数回落没找到台阶：块数峰值 ' + pk.n + '（k=' + pk.k + '），到 k=' + last.k
+        S.kneeWarn = T('⚠ 按块数回落没找到台阶：块数峰值 ' + pk.n + '（刀缝宽度 ' + pk.k + ' px），到 ' + last.k + ' px'
           + ' 还有 ' + last.n + ' 块（要 ≤' + thr + ' 才算回落）。现在沿用 ' + S.line + ' px —— '
           + '请在下面曲线里点一档确认。',
-          '⚠ No step found by block count: peak ' + pk.n + ' blocks (k=' + pk.k + '), still ' + last.n
-          + ' blocks at k=' + last.k + ' (needs ≤' + thr + ' to count as a fall). Keeping ' + S.line
+          '⚠ No step found by block count: peak ' + pk.n + ' blocks (width ' + pk.k + ' px), still ' + last.n
+          + ' blocks at ' + last.k + ' px (needs ≤' + thr + ' to count as a fall). Keeping ' + S.line
           + ' px — confirm by clicking a row in the curve below.');
       } else {
-        S.kneeWarn = T('⚠ 按块数回落没定出 k，现在沿用 ' + S.line + ' px，建议手挑一档。',
-        '⚠ Block count did not produce a k; keeping ' + S.line + ' px — pick a row by hand.');
+        S.kneeWarn = T('⚠ 按块数回落没定出宽度，现在沿用 ' + S.line + ' px，建议手挑一档。',
+        '⚠ Block count did not produce a width; keeping ' + S.line + ' px — pick a row by hand.');
       }
     } else if (r.k_wire) {
       S.kneeWarn = '';
@@ -2092,13 +2064,13 @@ async function ensureKnee(force) {
     if (r.warn) S.kneeWarn = r.warn;
     renderKnee();
     setStatus(!autoMode
-      ? T('k 曲线已扫（自动值 k=' + (r.k_wire || '—') + '，当前按你设的宽度 ' + S.line + ' 算；点曲线任意一档可改用它）',
-          `k curve scanned (auto k=${r.k_wire || '—'}; currently using your width ${S.line}; click any row to switch)`)
+      ? T('各档已试（建议 ' + (r.k_wire || '—') + ' px，当前按你设的 ' + S.line + ' px 算；点任意一行可改用它）',
+          `Widths tried (suggested ${r.k_wire || '—'} px; currently using your ${S.line} px; click a row to switch)`)
       : (r.k_wire
          ? (S.lineManual
-            ? T('按块数回落：k=' + r.k_wire + '；你已手设刀缝 ' + S.line + '，按你的算（重选「按块数回落」可恢复）',
-                `By block count: k=${r.k_wire}; you set ${S.line} by hand, so yours is used (re-select “By block count” to restore)`)
-            : T('按块数回落：k=' + r.k_wire + '（' + (r.why || '') + '）', `By block count: k=${r.k_wire} (${r.why || ''})`))
+            ? T('按块数回落：刀缝宽度 ' + r.k_wire + ' px；你已手设 ' + S.line + '，按你的算（重选「按块数回落」可恢复）',
+                `By block count: cut width ${r.k_wire} px; you set ${S.line} by hand, so yours is used (re-select “By block count” to restore)`)
+            : T('按块数回落：刀缝宽度 ' + r.k_wire + ' px（' + (r.why || '') + '）', `By block count: cut width ${r.k_wire} px (${r.why || ''})`))
          : T('按块数回落：没找到明显台阶，仍用当前值', 'By block count: no clear step, keeping the current value')));
     return true;
   } finally { kneeBusy = false; }
@@ -2138,8 +2110,8 @@ async function analyze() {
   }
   // 两种判法各走各的：按块数回落 → 先扫 k；按宽度 → 只等服务器的露底分布建议值，不扫 k（免得两套规则重复算）
   const my = ++S.seq;
-  setBusy(true, T('像素分析（k 曲线 / 逐行统计）…', 'Pixel analysis (k curve / per-row)…'),
-          [bgBoxText(), T('k=', 'k=') + S.line + 'px',
+  setBusy(true, T('像素分析（刀缝宽度 / 逐行统计）…', 'Pixel analysis (cut width / per-row)…'),
+          [bgBoxText(), T('刀缝宽度 ', 'cut width ') + S.line + ' px',
            T('判法 ', 'mode ') + S.exmode].filter(Boolean).join(' · '));
   try {
     // 扫 k 曲线（按块数回落）也要算进"计算中"：这一趟要 4 秒左右，之前按钮在这段时间还写着
@@ -2192,8 +2164,8 @@ async function analyze() {
         setStatus(hasSug
           ? T('按露底分布：已用建议值 ' + S.line + ' px 起算（' + (r.suggest_src || '按露底厚度') + '，可自己改）',
               'By bare distribution: starting from the suggested ' + S.line + ' px (' + (r.suggest_src || 'bare thickness') + ', you can change it)')
-          : T('按露底分布：给不出可信阈值（照建议会把真实脱落删掉），先用 1 px；可到 k 曲线里手挑一档',
-              'By bare distribution: no trustworthy threshold (following the suggestion deletes real removal) — starting at 1 px; pick a row in the k table instead'));
+          : T('按露底分布：给不出可信阈值（照建议会把真实脱落删掉），先用 1 px；可到「刀缝宽度」表里挑一行',
+              'By bare distribution: no trustworthy threshold (following the suggestion deletes real removal) — starting at 1 px; pick a row in the cut-width table instead'));
         if (!(kSrv && kSrv === want)) {
           const _my = my; setTimeout(() => { if (S.seq === _my) analyze(); }, 0); return;
         }
@@ -2271,10 +2243,10 @@ function renderDiag() {
   const rows = [
     [T('判级余量', 'Grade margin'), marginText(v1.pct)],
     [T('已剔除', 'Excluded'), v1.groove_px > 0
-      ? T(`${v1.groove_px} px（占统计面积 ${fmt(v1.groove_share, 2)}%，刀缝阈值 ${S.line}）`,
-          `${v1.groove_px} px (${fmt(v1.groove_share, 2)}% of the counted area, cut threshold ${S.line})`)
-      : T(`0 px（刀缝阈值 = ${S.line}，没有剔除任何刀缝）`,
-          `0 px (cut threshold = ${S.line}, nothing excluded)`)],
+      ? T(`${v1.groove_px} px（占统计面积 ${fmt(v1.groove_share, 2)}%，刀缝宽度 ${S.line}）`,
+          `${v1.groove_px} px (${fmt(v1.groove_share, 2)}% of the counted area, cut width ${S.line})`)
+      : T(`0 px（刀缝宽度 = ${S.line}，没有剔除任何刀缝）`,
+          `0 px (cut width = ${S.line}, nothing excluded)`)],
     [T('未分类', 'Unclassified'), `${fmt(v1.unassigned_pct, 2)}%`],
   ];
   dg.innerHTML = rows.map(([k, v]) => `<div class="diagrow"><span class="dk">${k}</span><span>${v}</span></div>`).join('');
@@ -2677,12 +2649,12 @@ async function measureGroove(a, b) {
         `原图：${fmt(r.width_full, 1)} ／ ${fmt(r.full_full || r.width_full, 1)} px　对比度 ${Math.round(r.contrast)} ✓\n` +
         `已量 ${S.rulerHist.length} 次｜均值 半高 ${fmt(avg, 1)} / 全宽 ${fmt(avgF, 1)}\n` +
         `→ 点「用测量值」会把阈值设成全宽 +1 = ${Math.round(avgF || avg) + 1}（半高宽只是缝心，边缘也得一起排掉）\n` +
-        `（这条线 6 秒后自动隐去，数值和均值仍然保留）`,
+        `（数值和均值已保留）`,
         `Analysis image: half-max ${fmt(wHalfA, 1)} px (cut centre) / full width ${fmt(wFullA, 1)} px (incl. soft edges)\n` +
         `Original: ${fmt(r.width_full, 1)} / ${fmt(r.full_full || r.width_full, 1)} px  contrast ${Math.round(r.contrast)} ✓\n` +
         `Measured ${S.rulerHist.length}× | mean half-max ${fmt(avg, 1)} / full ${fmt(avgF, 1)}\n` +
         `→ “Use measurement” sets the threshold to full width +1 = ${Math.round(avgF || avg) + 1} (half-max is only the centre; the soft edges must go too)\n` +
-        `(the line fades after 6 s; the values and the mean stay)`)
+        `(values and the mean are kept)`)
       : T(`分析图：半高宽 ${fmt(wHalfA || 0, 1)} / 全宽 ${fmt(wFullA || 0, 1)} px，但对比度只有 ${Math.round(r.contrast)}，不可靠\n` +
         `换个位置重拖一条，或先点「放大到 100%」`,
         `Analysis image: half-max ${fmt(wHalfA || 0, 1)} / full ${fmt(wFullA || 0, 1)} px, but contrast is only ${Math.round(r.contrast)} — unreliable\n` +
@@ -3095,16 +3067,14 @@ $('#chkRoiNative').onchange = e => setRoiNative(e.target.checked);
    旧记录里存的 shape/local/auto 已停用，打开时一律按「按宽度」+ 记录里的 k 还原，
    并在状态栏说明数字可能与存档不同。*/
 const EXMODE_TXT = {
-  auto_blk: '自动扫 k=1…16，按块数回落取刀缝宽；可点下表任意档。',
-  width: '按露底厚度给出建议阈值，可直接拖动上方滑块调整。',
-  grid: '自动识别完整百格格子并统计（形成不了格子的线外边缘不计入）；仅用上方「忽略细线宽度」扣除小刀划缝，崩边计入脱落。'
+  auto_blk: ['块数随刀缝宽度骤降处即为刀缝；适合成片脱落、无崩边的图。',
+             'The cut is where the block count drops off; best for flaking sheets without chipped edges.'],
+  width: ['按露底厚度分布定宽度；适合细线状磨损、看不出格块的图。',
+          'Width from the bare-thickness profile; best for fine wear without visible cells.'],
+  grid: ['自动认线围格；适合有崩边的划格图。',
+         'Detects the cuts and frames the cells; best for cross-cut patterns with chipped edges.'],
 };
-const EXMODE_TXT_EN = {
-  auto_blk: 'Scans k=1…16 by block-count drop; click any row below to override.',
-  width: 'Suggests threshold from bare-area thickness; adjust with the slider above.',
-  grid: 'Auto-detects complete cross-cut cells (outer incomplete margins excluded); excludes cut width k above and counts edge flaking as removal.'
-};
-function exmodeTxt(v) { return I18N.lang === 'en' ? (EXMODE_TXT_EN[v] || '') : (EXMODE_TXT[v] || ''); }
+function exmodeTxt(v) { const a = EXMODE_TXT[v]; return a ? T(a[0], a[1]) : ''; }
 const RETIRED_MODES = { auto: 1, shape: 1, local: 1 };
 /* 只同步状态与界面，不触发计算（打开记录时要用它，否则会先按错的判法算一遍） */
 function applyExmode(v) {
@@ -3138,8 +3108,8 @@ function setExmode(v) {
         `By bare distribution: keeping ${S.line} px (the manual flag is cleared; switching back to block count re-derives k)`));
   else if (v === 'grid') {
     S.knee = null;
-    setStatus(T('按标准百格：在图上框住划格区自动识别完整格子，上方滑块调整刀宽 k',
-      'By standard cross-cut: frame the grid to detect complete cells; adjust blade width k above'));
+    setStatus(T('按标准百格：在图上框住划格区自动识别完整格子，上方滑块调整刀缝宽度',
+      'By standard cross-cut: frame the grid to detect complete cells; adjust the cut width above'));
     scheduleGm(300);
   }
   S.blocks = null;
