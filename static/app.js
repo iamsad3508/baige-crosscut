@@ -2886,7 +2886,7 @@ function confirmCalib() {
   const pxPerMm = g.dist / mm;
   S.calib = { px_per_mm: pxPerMm, px_per_cm: pxPerMm * 10, mm, span: g.dist,
               px_per_mm_full: (g.dist_full || g.dist) / mm, by: 'snap4' };
-  if (btn) { btn.classList.add('ok'); btn.textContent = T('✓ 已确定', '✓ Confirmed'); }
+  if (btn) { btn.classList.add('ok'); btn.textContent = T('确定', 'Confirm'); }   // 只变绿，不打勾
   renderCalib();
   setStatus(T(`标定：1 cm = ${fmt(S.calib.px_per_cm, 1)} px`, `Calibrated: 1 cm = ${fmt(S.calib.px_per_cm, 1)} px`));
 }
@@ -2959,6 +2959,16 @@ function clearImageState() {
   S.blocks = null; S.soft = null;
   S.gm = null; S.grid = null; S.gmDrag = null; S.gmOff = { ox: 0, oy: 0, dx: [], dy: [] };
   S.rulerHist = []; S.rulerFull = []; S.rulerLast = null; S.rulerSeg = null; S.rulerDone = null;
+  // 标尺标定是跟着这张图走的：换图必须清掉，不然新图会沿用上一张的 px/mm
+  S.calib = null; S.calibGeo = null; S.calibPts = []; S.calibLast = null; S.calibMarks = null;
+  S.grooveLab = null;
+  const okBtn = $('#calibOk');
+  if (okBtn) { okBtn.classList.remove('ok'); okBtn.textContent = T('确定', 'Confirm'); }
+  const lenEl = $('#calibLen');          // 长度也是这张图的：换图连它一起清
+  if (lenEl) lenEl.value = '';
+  const unitEl = $('#calibUnit');
+  if (unitEl) unitEl.value = 'cm';
+  try { renderCalib(); } catch (_) {}
   S.suggestHold = null;
   clearTimeout(S.rulerFadeT);
   setResult(T('打开图片 → 吸两个颜色 → 框出划格区 → 计算\n', 'Open image → sample two colours → frame the cross-hatch area → calculate\n'));
