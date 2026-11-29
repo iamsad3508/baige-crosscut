@@ -617,6 +617,97 @@ def sample_line(rgb, p0, p1, n=None):
     return prof.astype(np.float32), float(length)
 
 
+def measure_marks(rgb, p0, p1, min_marks=3):
+    """标尺刻度识别（「标尺标定」用）
+
+    沿线取灰度剖面 → 用中值滤波估背景（刻度比背景窄得多，中值会把它抹掉）→
+    背景减去剖面得到「刻度突起」→ 逐条取强度加权质心 → 对「序号 vs 位置」最小二乘，
+    得到刻度间距 pitch(px) 与拟合残差。
+
+    为什么用质心而不是边缘：刻度线本身有厚度（印刷 + 镜头虚化），0 刻度与 1 cm 刻度的
+    线宽不一定一样；中心距不受线宽差影响，边缘距会。
+    为什么不用两端连线当基线：用户经常把线拖到压在某条刻度上，端点一落在刻度里，
+    线性基线就整条歪掉（刻度会当成噪声）。
+
+    返回 dict(n, centers, span, pitch, resid, contrast, length, mark_w) 或 None
+    """
+    length0 = math.hypot(p1[0] - p0[0], p1[1] - p0[1])
+    if length0 < 40:
+        return None
+    # 两端各外扩 6 px 再采样：用户常把线停在刻度正上方，外扩才能让首末那条刻度完整进剖面
+    ux = (p1[0] - p0[0]) / length0
+    uy = (p1[1] - p0[1]) / length0
+    pad = 6.0
+    prof, length = sample_line(rgb, (p0[0] - ux * pad, p0[1] - uy * pad),
+                               (p1[0] + ux * pad, p1[1] + uy * pad))
+    if prof is None or prof.size < 24 or length < 40:
+        return None
+    n = prof.size
+    prof = prof.astype(np.float32)
+    x = np.arange(n, dtype=np.float32)
+    ks = int(max(9, min(99, (n // 25) | 1)))            # 背景窗：远宽于一条刻度
+    pad = ks // 2
+    ext = np.pad(prof, pad, mode="edge")
+    win = np.lib.stride_tricks.sliding_window_view(ext, ks)
+    bg = np.median(win, axis=1).astype(np.float32)       # 背景（刻度被中值抹掉）
+    d = bg - prof                                        # 暗刻度 → 正
+    if float(np.percentile(d, 99.0)) < 4.0:
+        d = -d                                           # 亮刻度（浅色尺子）反过来
+    peak = float(np.percentile(d, 99.0))
+    if peak < 4.0:
+        return None
+    if n > 5:                                            # 轻微平滑，抗噪
+        d = np.convolve(d, np.array([1.0, 1.0, 1.0], np.float32) / 3.0, mode="same")
+    thr = 0.35 * peak
+    bands = []
+    i = 0
+    while i < n:
+        if d[i] >= thr:
+            j = i
+            while j + 1 < n and d[j + 1] >= thr:
+                j += 1
+            w = np.clip(d[i:j + 1], 1e-3, None)
+            c = float((w * x[i:j + 1]).sum() / w.sum())
+            # 贴着剖面两端的暗带是被线段切断的半条刻度（质心必向内偏），只用来判边界、不进拟合
+            bands.append((c, float(j - i + 1), i > 0 and j < n - 1))
+            i = j + 1
+        else:
+            i += 1
+    bands = [b for b in bands if b[1] <= max(3.0, 0.25 * n)]   # 太宽的段多半是整片阴影
+    full = [b for b in bands if b[2]]
+    if len(full) < min_marks:
+        full = list(bands)
+    if len(full) < min_marks:
+        return None
+    px_per_sample = length / float(n - 1)
+    fc = np.array([b[0] for b in full], np.float32) * px_per_sample - pad
+    idx = np.arange(fc.size, dtype=np.float32)
+    A = np.vstack([idx, np.ones_like(idx)]).T
+    coef, *_ = np.linalg.lstsq(A, fc, rcond=None)
+    pitch = abs(float(coef[0]))
+    if pitch <= 0.5:
+        return None
+    off = float(coef[1]) if coef[0] > 0 else float(fc[0])
+    resid = float(np.sqrt(np.mean((fc - (A @ coef)) ** 2)))
+    # 被切断的首末刻度也按「序号 = round((位置-偏移)/间距)」归位：
+    # 跨度 = 间距 × 格数，不会因为少认半条刻度把比例尺算小
+    allc = np.array([b[0] for b in bands], np.float32) * px_per_sample - pad
+    i0 = int(np.round((float(allc.min()) - off) / pitch))
+    i1 = int(np.round((float(allc.max()) - off) / pitch))
+    if i1 - i0 < 2:
+        return None
+    n_marks = i1 - i0 + 1
+    centers = [off + pitch * k for k in range(i0, i1 + 1)]
+    return {"n": int(n_marks),
+            "centers": [float(v) for v in centers],
+            "span": float(pitch * (n_marks - 1)),
+            "pitch": pitch,
+            "resid": resid,
+            "contrast": peak,
+            "length": float(length0),
+            "mark_w": float(np.median([b[1] for b in full]) * px_per_sample)}
+
+
 def measure_line_width(rgb, p0, p1):
     """横跨刀缝拖一条线，用剖面半高宽（FWHM）估计刀缝宽度
 

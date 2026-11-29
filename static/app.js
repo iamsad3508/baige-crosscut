@@ -27,6 +27,7 @@ const S = {
   rows: null, total: null, lines: [], suggest: null, suggestSrc: '',
   span: null,
   rulerHist: [], rulerFull: [], rulerLast: null, rulerSeg: null, rulerDone: null, rulerFadeT: null,
+  calib: null, calibLast: null, calibMarks: null, grooveMode: false,
   suggestHold: null,
   drag: null, busy: false, seq: 0, autoAbort: null,
   annot: { tool: 1, r: 15, strokes: [], cur: null, res: null },
@@ -929,7 +930,7 @@ function placeLabels(boxes, texts) {
 function rulerFadeSoon() {
   clearTimeout(S.rulerFadeT);
   S.rulerFadeT = setTimeout(() => {
-    S.rulerDone = null; S.rulerSeg = null;     // 不管当前在哪个页签，到点就收线（数值仍保留）
+    S.rulerDone = null; S.rulerSeg = null; S.calibMarks = null;   // 到点收线收刻度点（数值仍保留）
     draw();
   }, 6000);
 }
@@ -945,10 +946,24 @@ function drawRuler() {
     ctx.moveTo(b.x - 4, b.y); ctx.lineTo(b.x + 4, b.y);
     ctx.stroke();
   }
-  if (S.rulerDone && S.rulerLast) {
+  // 标定：把认到的刻度逐个画成小横线，量到哪两条一眼能对上
+  if (S.rulerDone && S.calibMarks && S.calibMarks.length) {
+    const d = S.rulerDone;
+    const len = Math.hypot(d[2] - d[0], d[3] - d[1]) || 1;
+    const ux = (d[2] - d[0]) / len, uy = (d[3] - d[1]) / len;
+    ctx.strokeStyle = 'rgba(255,102,255,.9)'; ctx.lineWidth = 1.5;
+    for (const t of S.calibMarks) {
+      const sp = toScreen(d[0] + ux * t, d[1] + uy * t);
+      const nx = -uy * 4, ny = ux * 4;
+      ctx.beginPath(); ctx.moveTo(sp.x - nx, sp.y - ny); ctx.lineTo(sp.x + nx, sp.y + ny); ctx.stroke();
+    }
+  }
+  if (S.rulerDone && (S.rulerLast || S.calibLast)) {
     const a = toScreen(S.rulerDone[0], S.rulerDone[1]);
     const b = toScreen(S.rulerDone[2], S.rulerDone[3]);
-    const txt = fmt(S.rulerLast.width_full, 1) + T(' px 原图', ' px original');
+    const txt = S.calib
+      ? T('1 cm = ' + fmt(S.calib.px_per_cm, 1) + ' px', '1 cm = ' + fmt(S.calib.px_per_cm, 1) + ' px')
+      : (S.calibLast ? fmt(S.calibLast.span, 1) + ' px' : fmt(S.rulerLast.width_full, 1) + T(' px 原图', ' px original'));
     ctx.font = '600 12px ui-monospace,Menlo,Consolas,monospace';
     const w = ctx.measureText(txt).width + 10;
     const x = (a.x + b.x) / 2 + 8, y = (a.y + b.y) / 2 - 22;
@@ -1368,7 +1383,9 @@ cv.addEventListener('pointerup', e => {
   if (d.kind === 'ruler') {
     const a = d.a, b = d.b;
     S.rulerSeg = null;
-    if (Math.hypot(b.x - a.x, b.y - a.y) >= 4) measureGroove(a, b);
+    if (Math.hypot(b.x - a.x, b.y - a.y) >= 4) {
+      if (S.grooveMode) measureGroove(a, b); else measureRuler(a, b);
+    }
     draw(); return;
   }
   if (d.moved) {
@@ -2663,6 +2680,67 @@ async function measureGroove(a, b) {
     updateSuggest(); draw();
     rulerFadeSoon();
   } catch (err) { $('#rulerMsg').textContent = T('量尺失败：', 'Measurement failed: ') + err.message; }
+}
+
+/* ---------------------------------------------------------------- 标尺标定
+   拖一段尺子刻度 → 认出刻度（中心距，不用边缘，避免刻度线自身的厚度）→
+   你填这段真实多长 → 得到 1 cm / 1 mm 是多少 px。 */
+function calibLenMm() {
+  const el = $('#calibLen');
+  const v = el ? parseFloat(el.value) : NaN;
+  const u = ($('#calibUnit') || {}).value || 'cm';
+  if (!isFinite(v) || v <= 0) return 0;
+  return u === 'cm' ? v * 10 : v;
+}
+
+function renderCalib() {
+  const out = $('#calibOut');
+  const r = S.calibLast;
+  if (!out) return;
+  if (!r) { out.innerHTML = ''; return; }
+  const mm = calibLenMm();
+  const lines = [];
+  lines.push(T(`识别 ${r.n} 条刻度 · 首末 ${fmt(r.span, 1)} px · 间距 ${fmt(r.pitch, 2)} px · 拟合残差 ${fmt(r.resid, 2)} px`,
+               `${r.n} marks · end-to-end ${fmt(r.span, 1)} px · pitch ${fmt(r.pitch, 2)} px · residual ${fmt(r.resid, 2)} px`));
+  if (mm > 0) {
+    const pxPerMm = r.span / mm;
+    S.calib = { px_per_mm: pxPerMm, px_per_cm: pxPerMm * 10, mm: mm, n: r.n, resid: r.resid,
+                px_per_mm_full: r.span_full / mm, span: r.span, pitch: r.pitch };
+    lines.push('<b style="color:#79c0ff">'
+      + T(`1 cm = ${fmt(pxPerMm * 10, 1)} px`, `1 cm = ${fmt(pxPerMm * 10, 1)} px`)
+      + '</b>' + T(`　（1 mm = ${fmt(pxPerMm, 2)} px）`, ` (1 mm = ${fmt(pxPerMm, 2)} px)`));
+    const perTick = mm / Math.max(1, r.n - 1);
+    lines.push(Math.abs(perTick - 1) <= 0.15
+      ? T(`刻度间距 ${r.n - 1} 格 ≈ ${fmt(perTick, 2)} mm/格，与「1 mm 一格」吻合 ✓`,
+          `${r.n - 1} intervals ≈ ${fmt(perTick, 2)} mm each — matches a 1 mm ruler ✓`)
+      : T(`按你填的长度，每格约 ${fmt(perTick, 2)} mm（不是 1 mm），确认一下尺子刻度`,
+          `With that length each interval is ≈ ${fmt(perTick, 2)} mm (not 1 mm) — check the ruler`));
+  } else {
+    lines.push(T('填上这段刻度的实际长度（或点 1 / 5 / 10 cm），就能算出 1 cm 是多少 px。',
+                 'Enter the real length of that span (or tap 1 / 5 / 10 cm) to get px per cm.'));
+  }
+  out.innerHTML = lines.join('<br>');
+  draw();
+}
+
+async function measureRuler(a, b) {
+  if (!S.id) return;
+  try {
+    const r = await post('api/scale', { id: S.id, res: S.res, p0: [a.x, a.y], p1: [b.x, b.y] });
+    S.rulerDone = [a.x, a.y, b.x, b.y];
+    if (r.ok === false) {
+      S.calibLast = null; S.calibMarks = null; S.calib = null;
+      $('#rulerMsg').textContent = r.reason || T('没认出刻度', 'No ruler marks found');
+      renderCalib(); draw(); return;
+    }
+    S.calibLast = r;
+    S.calibMarks = r.centers || [];
+    $('#rulerMsg').textContent = '';
+    renderCalib();
+    rulerFadeSoon();                    // 线和刻度点 6 秒后淡出，数值留在面板
+  } catch (err) {
+    $('#rulerMsg').textContent = T('标定失败：', 'Calibration failed: ') + err.message;
+  }
 }
 
 /* ------------------------------------------------------------------ 分辨率 / 旋转 */
@@ -4167,8 +4245,8 @@ function applyLineFromRuler(px, wFull, wHalf) {
 }
 $('#rUse').onclick = () => {
   if (!S.rulerLast) {
-    $('#rulerMsg').textContent = T('还没量：先在图上垂直于刀缝横着拖一条（长度 30 px 以上）',
-      'Nothing measured yet: drag a line perpendicular to a cut (30 px or longer)');
+    $('#rulerMsg').textContent = T('还没有测量记录：先在图上量一条刀缝',
+      'Nothing measured yet: measure a cut first');
     return;
   }
   const full = S.rulerLast.full_analysis || S.rulerLast.width_analysis;
@@ -4185,10 +4263,28 @@ $('#rMean').onclick = () => {
   markLineSrc('ruler');
   applyLineFromRuler(avg, avg);
 };
+/* 标尺标定：长度输入 / 快捷按钮 / 量刀缝开关 */
+['input', 'change'].forEach(ev => {
+  if ($('#calibLen')) $('#calibLen').addEventListener(ev, renderCalib);
+  if ($('#calibUnit')) $('#calibUnit').addEventListener(ev, renderCalib);
+});
+const setCalibQuick = (v) => {
+  if (!$('#calibLen')) return;
+  $('#calibUnit').value = 'cm';
+  $('#calibLen').value = String(v);
+  renderCalib();
+  if (S.calib) setStatus(T(`标定：1 cm = ${fmt(S.calib.px_per_cm, 1)} px　1 mm = ${fmt(S.calib.px_per_mm, 2)} px`,
+    `Calibrated: 1 cm = ${fmt(S.calib.px_per_cm, 1)} px, 1 mm = ${fmt(S.calib.px_per_mm, 2)} px`));
+};
+if ($('#calib1')) $('#calib1').onclick = () => setCalibQuick(1);
+if ($('#calib5')) $('#calib5').onclick = () => setCalibQuick(5);
+if ($('#calib10')) $('#calib10').onclick = () => setCalibQuick(10);
+if ($('#chkGroove')) $('#chkGroove').onchange = e => { S.grooveMode = e.target.checked; };
 $('#rClear').onclick = () => {
   S.rulerHist = []; S.rulerLast = null; S.rulerDone = null; S.rulerSeg = null;
-  $('#rulerMsg').textContent = T('切到这一页后，在图上垂直于刀缝横着拖一小段（30px 以上）。',
-    'On this tab, drag a short segment across a cut, perpendicular to it (30 px or more).');
+  S.calib = null; S.calibLast = null; S.calibMarks = null;
+  $('#rulerMsg').textContent = '';
+  renderCalib();
   draw();
 };
 

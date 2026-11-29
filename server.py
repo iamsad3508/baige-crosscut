@@ -823,6 +823,14 @@ class RulerReq(BaseModel):
     on_full: bool = True
 
 
+class ScaleReq(BaseModel):
+    """标尺标定：沿拖动线识别刻度（数量、间距、残差），用于 px↔mm 换算"""
+    id: str
+    res: str = "1800"
+    p0: list[float]
+    p1: list[float]
+
+
 class RotateReq(BaseModel):
     id: str
     deg: float = 0.0
@@ -2876,6 +2884,34 @@ async def ruler(req: RulerReq):
                 res["full_analysis"] = (fw / scale) if req.on_full else fw
             res["reliable"] = res["contrast"] >= 8
             res["ok"] = True
+            return res
+
+    return await run_in_threadpool(run)
+
+
+@app.post("/api/scale")
+async def api_scale(req: ScaleReq):
+    """标尺标定：认出拖动线上的刻度，给出数量 / 首末间距 / 刻度间距 / 拟合残差"""
+    sess = get_session(req.id)
+    side = _res_to_side(req.res, sess.full_img())
+
+    def run():
+        with sess.lock:
+            work = sess.work(side)
+            ow = sess.full_img().size[0]
+            scale = ow / float(work["size"][0])
+            res = cc.measure_marks(work["rgb"], tuple(req.p0), tuple(req.p1))
+            if res is None:
+                return {"ok": False,
+                        "reason": L("没认出刻度：线段尽量垂直于刻度、跨过至少 3 条刻度线（建议跨 1 cm 以上）",
+                                    "No ruler marks found: keep the segment roughly perpendicular to the "
+                                    "graduations and cross at least 3 marks (≥1 cm recommended)")}
+            res["ok"] = True
+            res["scale"] = scale                       # 分析图 → 原图 的倍数
+            res["centers_full"] = [c * scale for c in res["centers"]]
+            res["span_full"] = res["span"] * scale
+            res["pitch_full"] = res["pitch"] * scale
+            res["length_full"] = res["length"] * scale
             return res
 
     return await run_in_threadpool(run)
