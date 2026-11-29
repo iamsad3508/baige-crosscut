@@ -2967,7 +2967,11 @@ async def api_scale_snap(req: ScaleSnapReq):
 class ExportReq(AnalyzeReq):
     name: str = ""
     fmt: str = "pdf"          # pdf（默认，正式交付）| html（网页预览/自己打印）
-    bar_px_per_mm: float | None = None   # 标定过的 px/mm：给了就在导出图信息条上画比例尺
+    # 标定过的 px/mm：给了就在导出图信息条最下面画比例尺
+    # bar_px_per_mm       = 分析图尺度（旧字段）
+    # bar_px_per_mm_full  = 原图尺度，服务端按当前分析分辨率自己换算（推荐，换分辨率不会错）
+    bar_px_per_mm: float | None = None
+    bar_px_per_mm_full: float | None = None
 
 
 def _csv_bytes(sess, req):
@@ -3153,8 +3157,14 @@ def _annotated_png(sess, req, bar=True):
         _bw = int(max(12 + fs * 0.62 * len(txt), w2 + 12))
     # ---- 比例尺（标定过才有）：画在信息条最上面 ----
     scale_bar = None
-    if bar and req.bar_px_per_mm and req.bar_px_per_mm > 0.2:
-        ppm = float(req.bar_px_per_mm)
+    _ppm = None
+    if req.bar_px_per_mm_full and req.bar_px_per_mm_full > 0.2:
+        # 原图尺度 → 当前导出图尺度（导出图就是分析图那套栅格，所以别直接用原图 px 画）
+        _ppm = float(req.bar_px_per_mm_full) * (work6["size"][0] / float(sess.full_img().size[0]))
+    elif req.bar_px_per_mm and req.bar_px_per_mm > 0.2:
+        _ppm = float(req.bar_px_per_mm)
+    if bar and _ppm:
+        ppm = _ppm
         target = W * 0.22                       # 目标长度约占图宽 22%
         cand = [1, 2, 5, 10, 20, 30, 50, 100, 200]   # mm
         mm_len = min(cand, key=lambda m: abs(m * ppm - target))

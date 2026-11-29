@@ -3193,7 +3193,8 @@ $('#btnReport').onclick = () => download('api/export/report',
   { mode: S.exmode });
 $('#btnPng').onclick = () => download('api/export/png',
   (S.name || T('结果', 'result')).replace(/\.[^.]+$/, '') + T('_标注.png', '_annotated.png'),
-  S.calib ? { bar_px_per_mm: S.calib.px_per_mm } : {});   // 标定过就画比例尺
+  // 传原图尺度的 px/mm：服务端再按自己的分析图比例换算，换分析分辨率也不会错
+  S.calib ? { bar_px_per_mm_full: S.calib.px_per_mm_full || S.calib.px_per_mm } : {});
 
 /* ---- 结果栏高度：拖顶部把手上下调（往上 = 变高），双击复原 ----
    上下都留位置：最少 120px，上面固定留 110px 给参数区，拉不出视野。 */
@@ -4403,10 +4404,20 @@ const unconfirmCalib = () => {
   const btn = $('#calibOk');
   if (btn) { btn.classList.remove('ok'); btn.textContent = T('确定', 'Confirm'); }
 };
-['input', 'change'].forEach(ev => {
-  if ($('#calibLen')) $('#calibLen').addEventListener(ev, () => { unconfirmCalib(); renderCalib(); });
-  if ($('#calibUnit')) $('#calibUnit').addEventListener(ev, () => { unconfirmCalib(); renderCalib(); });
-});
+if ($('#calibLen')) {
+  // 输入过程中只更新预览；失焦/箭头放手后再规整成 1 位小数（箭头一下 +1 → 显示 1.0，手填 1.3 → 保持 1.3）
+  $('#calibLen').addEventListener('input', () => { unconfirmCalib(); renderCalib(); });
+  $('#calibLen').addEventListener('change', () => {
+    const el = $('#calibLen');
+    const v = parseFloat(el.value);
+    if (isFinite(v) && v > 0) el.value = v.toFixed(1);
+    unconfirmCalib(); renderCalib();
+  });
+}
+if ($('#calibUnit')) {
+  ['input', 'change'].forEach(ev =>
+    $('#calibUnit').addEventListener(ev, () => { unconfirmCalib(); renderCalib(); }));
+}
 if ($('#calibOk')) $('#calibOk').onclick = confirmCalib;
 renderCalib();                      // 打开就是 1 cm = — px
 if ($('#chkGroove')) $('#chkGroove').onchange = e => { S.grooveMode = e.target.checked; };
