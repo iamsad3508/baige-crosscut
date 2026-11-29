@@ -390,12 +390,20 @@ def align_family(gray, fam, box, target=None, span=8.0, step=0.5):
 
 
 def norm(a, b):
-    """把两族的线各自排序（沿自身法线方向），并保证第二族方向与第一族大致垂直。"""
-    def key(L):
-        mx = (L["p0"][0] + L["p1"][0]) / 2.0
-        my = (L["p0"][1] + L["p1"][1]) / 2.0
-        return mx * math.cos(math.radians(L["ang"])) + my * math.sin(math.radians(L["ang"]))
-    return sorted(a, key=key), sorted(b, key=key)
+    """把两族的线各自排序（沿该族均值法线方向投影，避免同族线按切向排导致乱序）。"""
+    def _sort_fam(fam):
+        if len(fam) < 2:
+            return list(fam)
+        # 统一基准法线方向（用第一根线或中位方向）
+        a0 = float(np.median([float(L["ang"]) for L in fam]))
+        r0 = math.radians(a0)
+        nx, ny = -math.sin(r0), math.cos(r0)
+        def key(L):
+            mx = (L["p0"][0] + L["p1"][0]) * 0.5
+            my = (L["p0"][1] + L["p1"][1]) * 0.5
+            return mx * nx + my * ny
+        return sorted(fam, key=key)
+    return _sort_fam(a), _sort_fam(b)
 
 
 def _order_by(a, b):
@@ -1114,3 +1122,332 @@ def detect_lines6(gray, box, max_lines=26):
     return {"ok": True, "a": la, "b": lb, "angle": round(top[1], 1), "pitch": float(top[3]),
             "cells": [top[4], second[4]], "cont": round(top[6]["cont"], 2),
             "polarity": ("bright" if top[2] > 0 else "dark"), "why": ""}
+
+
+# ════════════════════════════════════════════════════════════════════════════
+# v2.81 统一认线内核（detect_lines_v2）：
+#   不假设 90° 正交、不假设 11 刀、不假设等距、不假设全局平行（支持斜拍透视/扇形/弯曲）
+#   1) 结构张量方向直方图找两个主方向（允许 30°~150° 任意斜交）
+#   2) 每族在 [-8°, +8°] 微调参考方向，按「窄峰占比 duty <= 0.52 + 调制深度 + 对比度」选极性
+#   3) 沿线切成 4 个重叠条带局部投影找峰 → 跨条带串线拟合每根线自己的 (ang, rho)
+#   4) 同步量出每根线的实际缝宽 w（半高宽），按中位数返回 w_a / w_b，
+#      并由调用方统一转回原图坐标系
+# ════════════════════════════════════════════════════════════════════════════
+def _orient_hist(gray):
+    h, w = gray.shape
+    sc = min(1.0, 320.0 / max(1, max(h, w)))
+    if sc < 1.0:
+        g = np.asarray(
+            Image.fromarray(np.clip(gray, 0, 255).astype(np.uint8), "L")
+            .resize((max(16, int(w * sc)), max(16, int(h * sc))), Image.BILINEAR),
+            np.float32,
+        )
+    else:
+        g = np.asarray(gray, np.float32)
+    if g.shape[0] < 6 or g.shape[1] < 6:
+        return 0.0, 90.0
+    gx = (g[:-2, 2:] + 2 * g[1:-1, 2:] + g[2:, 2:]) - (g[:-2, :-2] + 2 * g[1:-1, :-2] + g[2:, :-2])
+    gy = (g[2:, :-2] + 2 * g[2:, 1:-1] + g[2:, 2:]) - (g[:-2, :-2] + 2 * g[:-2, 1:-1] + g[:-2, 2:])
+    jxx, jyy, jxy = gx * gx, gy * gy, gx * gy
+
+    def _box5(a):
+        s = np.zeros_like(a)
+        for dy in range(-2, 3):
+            for dx in range(-2, 3):
+                s += np.roll(np.roll(a, dy, axis=0), dx, axis=1)
+        return s / 25.0
+
+    jxx, jyy, jxy = _box5(jxx), _box5(jyy), _box5(jxy)
+    coh = np.hypot(jxx - jyy, 2 * jxy)
+    mag = jxx + jyy
+    valid = (mag > np.percentile(mag, 60)) & (coh > 0.25 * mag)
+    if not valid.any():
+        return 0.0, 90.0
+    ang = (np.degrees(0.5 * np.arctan2(2 * jxy, jxx - jyy)) + 90.0) % 180.0
+    hist, _ = np.histogram(ang[valid], bins=90, range=(0.0, 180.0), weights=coh[valid])
+    ext = np.concatenate([hist[-3:], hist, hist[:3]])
+    hs = np.convolve(ext, np.array([1, 2, 3, 2, 1], np.float32) / 9.0, mode="same")[3:-3]
+    order = np.argsort(-hs)
+    p1 = int(order[0])
+    p2 = next((int(i) for i in order[1:] if min(abs(i - p1), 90 - abs(i - p1)) >= 15), None)
+    a1 = (p1 + 0.5) * 2.0
+    a2 = (p2 + 0.5) * 2.0 if p2 is not None else (a1 + 90.0) % 180.0
+    return a1, a2
+
+
+def _peaks_v2(prof, valid, sign, rel=0.32):
+    p = prof * sign
+    p_s = _smooth(p, 3)
+    idx_v = np.where(valid)[0]
+    if idx_v.size < 20:
+        return np.array([], np.int32), None, 1.0, 0.0, 0.0, 0.0
+    i0, i1 = int(idx_v[0]), int(idx_v[-1]) + 1
+    p_v = p_s[i0:i1]
+    kw = max(15, int(len(p_v) * 0.22) | 1)
+    bg = np.convolve(np.pad(p_v, kw // 2, mode="edge"), np.ones(kw, np.float32) / kw, mode="valid")[:len(p_v)]
+    res = np.zeros_like(p_s)
+    res[i0:i1] = p_v - bg
+    pos = res[valid]
+    hi, lo = float(np.percentile(pos, 98)), float(np.percentile(pos, 15))
+    amp = hi - lo
+    if amp < 2.0:
+        return np.array([], np.int32), None, 1.0, 0.0, 0.0, 0.0
+    rn = (res - lo) / amp
+    a, b, c = rn[:-2], rn[1:-1], rn[2:]
+    cand = np.nonzero((b >= a) & (b >= c) & (b > rel) & valid[1:-1])[0] + 1
+    merged = []
+    for k in cand:
+        if merged:
+            j = merged[-1]
+            if (k - j) <= 4 or float(rn[j:k + 1].min()) >= 0.45 * max(min(float(rn[j]), float(rn[k])), 1e-6):
+                if rn[k] > rn[j]:
+                    merged[-1] = int(k)
+                continue
+        merged.append(int(k))
+    pk = np.array(merged, np.int32)
+    if pk.size < 2:
+        return pk, rn, 1.0, 0.0, amp, 0.0
+    gaps = np.diff(pk).astype(np.float32)
+    mgap = float(np.median(gaps))
+    fwhms = []
+    for k in pk:
+        half = 0.5 * float(rn[k])
+        l = int(k)
+        while l > i0 and rn[l] > half:
+            l -= 1
+        r2 = int(k)
+        while r2 < i1 - 1 and rn[r2] > half:
+            r2 += 1
+        fwhms.append(r2 - l)
+    med_w = float(np.median(fwhms)) if fwhms else 0.0
+    duty = med_w / max(1.0, mgap)
+    mids = [int((pk[i] + pk[i + 1]) / 2) for i in range(len(pk) - 1)]
+    base = float(np.median(rn[mids])) if mids else 0.0
+    mod = max(0.0, float(np.median(rn[pk])) - base)
+    return pk, rn, duty, mod, amp, med_w
+
+
+def _family_strips(sub, a0, force_sign=None, max_lines=40):
+    h, w = sub.shape
+    ys, xs = np.mgrid[0:h, 0:w].astype(np.float32)
+    best = None
+    signs = (force_sign,) if force_sign is not None else (1.0, -1.0)
+    for da in np.arange(-8.0, 8.1, 2.0):
+        ang = a0 + da
+        rad = math.radians(ang)
+        ca, sa = math.cos(rad), math.sin(rad)
+        u = xs * ca + ys * sa
+        v = -xs * sa + ys * ca
+        u0, u1 = float(u.min()), float(u.max())
+        v0 = float(v.min())
+        vb = np.round(v - v0).astype(np.int32)
+        nv = int(vb.max()) + 2
+        span = max(1.0, u1 - u0)
+        sw = 0.36 * span
+        strips = []
+        for si in range(4):
+            ua = u0 + si * (span - sw) / 3.0
+            ub = ua + sw
+            m = (u >= ua) & (u <= ub)
+            if m.sum() < 40:
+                continue
+            s = np.bincount(vb[m], weights=sub[m], minlength=nv)[:nv]
+            c = np.bincount(vb[m], minlength=nv)[:nv]
+            cmed = float(np.median(c[c > 0])) if (c > 0).any() else 1.0
+            valid = c >= max(3.0, 0.35 * cmed)
+            strips.append((0.5 * (ua + ub), s / np.maximum(c, 1.0), valid))
+        s_all = np.bincount(vb.ravel(), weights=sub.ravel(), minlength=nv)[:nv]
+        c_all = np.bincount(vb.ravel(), minlength=nv)[:nv]
+        cmed_a = float(np.median(c_all[c_all > 0])) if (c_all > 0).any() else 1.0
+        val_a = c_all >= max(5.0, 0.35 * cmed_a)
+        prof_a = s_all / np.maximum(c_all, 1.0)
+        for sign in signs:
+            pk_a, _, duty_a, mod_a, amp_a, w_a = _peaks_v2(prof_a, val_a, sign)
+            strip_res = [_peaks_v2(pr, val, sign) for _, pr, val in strips]
+            good_strips = [sr for sr in strip_res if len(sr[0]) >= 2 and sr[2] <= 0.52]
+            if not good_strips and (len(pk_a) < 2 or duty_a > 0.52):
+                continue
+            if good_strips:
+                s_duty = float(np.median([sr[2] for sr in good_strips]))
+                s_mod = float(np.median([sr[3] for sr in good_strips]))
+                s_amp = float(np.median([sr[4] for sr in good_strips]))
+                s_n = float(np.median([len(sr[0]) for sr in good_strips]))
+                s_w = float(np.median([sr[5] for sr in good_strips]))
+                regs = [
+                    float(np.std(np.diff(sr[0])) / max(1.0, float(np.mean(np.diff(sr[0])))))
+                    for sr in good_strips if len(sr[0]) >= 3
+                ]
+                s_reg = float(np.median(regs)) if regs else 0.25
+                amp_f = min(1.2, s_amp / 20.0)
+                sc = (s_mod * amp_f * (1.0 - min(0.65, s_reg)) * (1.0 - 0.55 * s_duty)
+                      * min(1.0, s_n / 4.0) * (0.7 + 0.3 * len(good_strips) / max(1, len(strips))))
+            else:
+                gaps = np.diff(pk_a).astype(np.float32)
+                reg = float(np.std(gaps) / max(1.0, float(np.mean(gaps)))) if len(gaps) >= 2 else 0.3
+                amp_f = min(1.2, amp_a / 20.0)
+                s_w = w_a
+                sc = mod_a * amp_f * (1.0 - min(0.65, reg)) * (1.0 - 0.55 * duty_a) * min(1.0, len(pk_a) / 4.0) * 0.7
+            if best is None or sc > best[0]:
+                best = (sc, ang, sign, strips, v0, s_w)
+    if best is None:
+        return [], None, 0.0, 0.0, 0.0
+    best_sc, ang, sign, strips, v0, est_w = best
+    rad = math.radians(ang)
+    ca, sa = math.cos(rad), math.sin(rad)
+    strip_peaks = []
+    for uc, pr, val in strips:
+        pk, rn, duty, mod, _, _ = _peaks_v2(pr, val, sign, rel=0.30)
+        if len(pk) >= 2 and duty <= 0.55 and rn is not None:
+            vs = []
+            for k in pk:
+                dk = 0.0
+                if 0 < k < len(rn) - 1:
+                    denom = float(rn[k - 1] - 2 * rn[k] + rn[k + 1])
+                    if abs(denom) > 1e-6:
+                        dk = max(-0.5, min(0.5, 0.5 * float(rn[k - 1] - rn[k + 1]) / denom))
+                vs.append(v0 + float(k) + dk)
+            strip_peaks.append((uc, np.array(vs, np.float32)))
+    if len(strip_peaks) < 2:
+        return [], sign, ang, best_sc, est_w
+    all_gaps = []
+    for _, vs in strip_peaks:
+        if len(vs) >= 2:
+            all_gaps.extend(np.diff(vs).tolist())
+    pitch = float(np.median(all_gaps)) if all_gaps else 20.0
+    chains = []
+    used = [set() for _ in strip_peaks]
+    min_len = max(2, len(strip_peaks) - 1)
+    for si in range(len(strip_peaks)):
+        uc, vs = strip_peaks[si]
+        for pi, vi in enumerate(vs):
+            if pi in used[si]:
+                continue
+            chain = [(uc, float(vi))]
+            used[si].add(pi)
+            cur_v, cur_u, slope = float(vi), uc, 0.0
+            for sj in range(si + 1, len(strip_peaks)):
+                uj, vsj = strip_peaks[sj]
+                pred_v = cur_v + slope * (uj - cur_u)
+                best_j, best_d = -1, 0.42 * pitch
+                for pj, vj in enumerate(vsj):
+                    if pj in used[sj]:
+                        continue
+                    d = abs(float(vj) - pred_v)
+                    if d < best_d:
+                        best_d = d
+                        best_j = pj
+                if best_j >= 0:
+                    used[sj].add(best_j)
+                    vj = float(vsj[best_j])
+                    slope = max(-0.32, min(0.32, (vj - chain[0][1]) / max(1.0, uj - chain[0][0])))
+                    chain.append((uj, vj))
+                    cur_v, cur_u = vj, uj
+            if len(chain) >= min_len:
+                chains.append(chain)
+    out = []
+    for ch_pts in chains:
+        us = np.array([p[0] for p in ch_pts], np.float32)
+        vs = np.array([p[1] for p in ch_pts], np.float32)
+        um, vm = float(us.mean()), float(vs.mean())
+        du = us - um
+        denom = float((du * du).sum())
+        sl = float((du * (vs - vm)).sum() / denom) if denom > 1e-6 else 0.0
+        res_err = float(np.max(np.abs(vs - (vm + sl * du))))
+        if res_err > 0.30 * pitch and len(ch_pts) >= 3:
+            continue
+        da = max(-15.0, min(15.0, math.degrees(math.atan(sl))))
+        line_ang = ang + da
+        px = um * ca - vm * sa
+        py = um * sa + vm * ca
+        r_l = math.radians(line_ang)
+        rho = -px * math.sin(r_l) + py * math.cos(r_l)
+        seg = _clip(line_ang, rho, (0, 0, w, h))
+        if seg:
+            out.append({"ang": round(line_ang, 2), "rho": round(rho, 2),
+                        "p0": seg[0], "p1": seg[1], "n_pts": len(ch_pts)})
+    if len(out) >= 3:
+        med_a = float(np.median([L["ang"] for L in out]))
+        out = [L for L in out if abs(((L["ang"] - med_a + 90) % 180) - 90) <= 12.0]
+        mr = math.radians(med_a)
+        nx, ny = -math.sin(mr), math.cos(mr)
+        out.sort(key=lambda L: ((L["p0"][0] + L["p1"][0]) * 0.5) * nx + ((L["p0"][1] + L["p1"][1]) * 0.5) * ny)
+        clean = []
+        for L in out:
+            if not clean:
+                clean.append(L)
+                continue
+            prev = clean[-1]
+            pt = intersect(prev, L)
+            if pt is not None and (-10 <= pt[0] <= w + 10) and (-10 <= pt[1] <= h + 10):
+                if (L["n_pts"], -abs(L["ang"] - med_a)) > (prev["n_pts"], -abs(prev["ang"] - med_a)):
+                    clean[-1] = L
+                continue
+            clean.append(L)
+        out = clean
+    for L in out:
+        L.pop("n_pts", None)
+    return out[:max_lines], sign, ang, best_sc, est_w
+
+
+def detect_lines_v2(gray, box, max_lines=40):
+    """统一认线入口（v2.81）：内部自动重采样到最佳工作尺度再换算回调用方坐标。"""
+    x0, y0, x1, y1 = [int(round(v)) for v in box]
+    x0, y0 = max(0, x0), max(0, y0)
+    x1, y1 = min(gray.shape[1], x1), min(gray.shape[0], y1)
+    if x1 - x0 < 36 or y1 - y0 < 36:
+        return {"ok": False, "why": "选区太小", "a": [], "b": []}
+    crop = np.asarray(gray[y0:y1, x0:x1], np.float32)
+    h0, w0 = crop.shape
+    sc = max(1.0, min(2.0, 600.0 / max(1, max(h0, w0)))) if min(h0, w0) < 400 else min(1.0, 900.0 / max(1, max(h0, w0)))
+    if abs(sc - 1.0) > 0.05:
+        nw, nh = max(24, int(round(w0 * sc))), max(24, int(round(h0 * sc)))
+        sub = np.asarray(Image.fromarray(np.clip(crop, 0, 255).astype(np.uint8), "L").resize((nw, nh), Image.LANCZOS), np.float32)
+        sx, sy = float(nw) / w0, float(nh) / h0
+    else:
+        sub = crop
+        sx, sy = 1.0, 1.0
+
+    a1, a2 = _orient_hist(sub)
+    la, s1, ang1, sc1, wa = _family_strips(sub, a1, max_lines=max_lines)
+    lb, s2, ang2, sc2, wb = _family_strips(sub, a2, max_lines=max_lines)
+    if s1 is not None and s2 is not None and s1 != s2:
+        if sc1 >= sc2:
+            lb2, _, _, sc2_same, wb2 = _family_strips(sub, a2, force_sign=s1, max_lines=max_lines)
+            if len(lb2) >= 2 and sc2_same >= 0.60 * sc2:
+                lb, s2, sc2, wb = lb2, s1, sc2_same, wb2
+        else:
+            la2, _, _, sc1_same, wa2 = _family_strips(sub, a1, force_sign=s2, max_lines=max_lines)
+            if len(la2) >= 2 and sc1_same >= 0.60 * sc1:
+                la, s1, sc1, wa = la2, s2, sc1_same, wa2
+
+    if len(la) < 2 or len(lb) < 2:
+        return {"ok": False, "why": "线太少（%d / %d）" % (len(la), len(lb)), "a": [], "b": []}
+
+    def _to_box(fam):
+        res = []
+        for L in fam:
+            p0 = [L["p0"][0] / sx + x0, L["p0"][1] / sy + y0]
+            p1 = [L["p1"][0] / sx + x0, L["p1"][1] / sy + y0]
+            a = math.degrees(math.atan2(p1[1] - p0[1], p1[0] - p0[0]))
+            rho = -p0[0] * math.sin(math.radians(a)) + p0[1] * math.cos(math.radians(a))
+            seg = _clip(a, rho, (x0, y0, x1, y1))
+            if not seg:
+                continue
+            p0c, p1c = seg[0], seg[1]
+            ac = math.degrees(math.atan2(p1c[1] - p0c[1], p1c[0] - p0c[0]))
+            rhoc = -p0c[0] * math.sin(math.radians(ac)) + p0c[1] * math.cos(math.radians(ac))
+            res.append({"ang": round(ac, 2), "rho": round(rhoc, 2), "p0": p0c, "p1": p1c})
+        return res
+
+    la_out, lb_out = _to_box(la), _to_box(lb)
+    if len(la_out) < 2 or len(lb_out) < 2:
+        return {"ok": False, "why": "线太少（%d / %d）" % (len(la_out), len(lb_out)), "a": la_out, "b": lb_out}
+    avg_sc = 0.5 * (sx + sy)
+    w_est = round(float(np.median([w for w in (wa, wb) if w > 0] or [0.0])) / max(1e-6, avg_sc), 1)
+    return {"ok": True, "a": la_out, "b": lb_out,
+            "angle": round(ang1, 1),
+            "w_x": round(wa / max(1e-6, avg_sc), 1) if wa > 0 else 0.0,
+            "w_y": round(wb / max(1e-6, avg_sc), 1) if wb > 0 else 0.0,
+            "w_est": w_est,
+            "polarity": ("bright" if (s1 or 1.0) > 0 else "dark"),
+            "why": ""}

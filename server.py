@@ -65,7 +65,7 @@ MAX_ROI_PIXELS = 8_000_000
 
 # 算法版本：每次改动会影响判级数值的代码（吸色、容差、刀缝、判级阈值）就 +1。
 # 记录里存的是当时的版本，重开时能看出"数字为什么和存档不一样"。
-APP_VERSION = "2.80"      # 软件版本（发版时改）
+APP_VERSION = "2.82"      # 软件版本（发版时改）
 ALGO_VERSION = "2.15"      # 算法版本（改判级数值就 +1）
 
 app = FastAPI(title="百格分析", docs_url=None, redoc_url=None, openapi_url=None)
@@ -149,6 +149,8 @@ class Session:
         self._works: dict = {}    # key -> dict(rgb, lab, size, work)
         self._rois: dict = {}     # (x0,y0,x1,y1) -> dict(rgb, lab, size, work) 选区原生裁剪
         self._cls = None          # (key, best, mind, t)
+        self._kept_cache = None   # (sig, k_view, mode, [(r0,r1,c0,c1, kept), ...]) 供 /api/blocks 复用
+        self._hist_cache = None   # (sig, tol, purity, vkey, thist_tot)
         self.lock = threading.RLock()
         self.touch = time.time()
 
@@ -622,15 +624,65 @@ def _hist_for(labels, mask, roles, px=1.0):
              100.0 * int(((vals >= lo) & (vals <= hi)).sum()) / total) for lo, hi in HIST_BINS]
 
 
-def _stats(labels, masks, roles, line_px, mode, want_hist=False, px=1.0, loc_tile=64, loc_factor=1.6):
+def _stats(labels, masks, roles, line_px, mode, want_hist=False, px=1.0, loc_tile=64, loc_factor=1.6,
+           sess=None, cache_key=None):
     rows = []
     tot = {"coat_px": 0, "sub_raw": 0, "sub_open": 0, "area": 0, "unassigned": 0,
            "n_line": 0, "line_area": 0, "trans": 0, "thist": None,
            "loc_med": None, "loc_alt_open": 0}
+    kept_list = [] if (sess is not None and cache_key is not None) else None
+    coat_idx = [i for i, r in enumerate(roles) if r == cc.ROLE_COAT]
+    sub_idx = [i for i, r in enumerate(roles) if r == cc.ROLE_SUB]
+    n_lbl = len(roles)
+    hist_cached = None
+    if want_hist and sess is not None and cache_key is not None:
+        hkey = ("hist", cache_key[0], cache_key[1], cache_key[2], cache_key[3], round(float(px), 4))
+        if getattr(sess, "_hist_cache", None) is not None and sess._hist_cache[0] == hkey:
+            hist_cached = sess._hist_cache[1]
     for m in masks:
-        st = cc.roi_stats(labels, m, roles, int(line_px), mode, False,
-                          loc_tile=int(loc_tile), loc_factor=float(loc_factor))
-        if want_hist:
+        # 使用缓存 kept / 避免在 roi_stats 内部再算一次（结果逐像素相同）
+        rr = np.flatnonzero(m.any(1))
+        cc_ = np.flatnonzero(m.any(0))
+        if not rr.size or not cc_.size:
+            st = cc.roi_stats(labels, m, roles, int(line_px), mode, False,
+                              loc_tile=int(loc_tile), loc_factor=float(loc_factor))
+            if kept_list is not None:
+                kept_list.append(None)
+        else:
+            r0, r1, c0, c1 = int(rr[0]), int(rr[-1]) + 1, int(cc_[0]), int(cc_[-1]) + 1
+            mb = m[r0:r1, c0:c1]
+            sel = labels[r0:r1, c0:c1][mb]
+            counts = np.bincount(sel[sel >= 0], minlength=n_lbl) if sel.size else np.zeros(n_lbl, np.int64)
+            unassigned = int((sel == -1).sum())
+            trans = int((sel == cc.TRANS_LABEL).sum())
+            coat_px = int(sum(counts[i] for i in coat_idx))
+            sub_raw = int(sum(counts[i] for i in sub_idx))
+            sub_open = n_line = line_area = 0
+            loc_info = None
+            kept = None
+            if sub_idx and sub_raw:
+                subc = np.zeros(mb.shape, bool)
+                for i in sub_idx:
+                    subc |= (labels[r0:r1, c0:c1] == i)
+                subc &= mb
+                kept, n_line, line_area, loc_info = cc.keep_mask(subc, int(line_px), mode,
+                                                                 int(loc_tile), float(loc_factor))
+                sub_open = int(kept.sum())
+            if kept_list is not None:
+                kept_list.append((r0, r1, c0, c1, coat_px, sub_raw, kept))
+            denom = coat_px + sub_raw
+            st = {
+                "area": int(m.sum()), "counts": [int(c) for c in counts],
+                "coat_px": coat_px, "sub_raw": sub_raw, "sub_open": sub_open,
+                "unassigned": unassigned, "trans": trans, "denom": denom,
+                "pct_raw": (100.0 * sub_raw / denom if denom else 0.0),
+                "pct": (100.0 * sub_open / denom if denom else 0.0),
+                "n_line": n_line, "line_area": line_area,
+                "loc_med": None if loc_info is None else loc_info[0],
+                "loc_alt_open": None if loc_info is None else loc_info[1],
+                "thist": None,
+            }
+        if want_hist and hist_cached is None:
             st["thist"] = _hist_for(labels, m, roles, px)
         rows.append(st)
         for k in ("coat_px", "sub_raw", "sub_open", "area", "unassigned",
@@ -640,18 +692,28 @@ def _stats(labels, masks, roles, line_px, mode, want_hist=False, px=1.0, loc_til
             tot["loc_alt_open"] += st["loc_alt_open"]
             if st.get("loc_med") is not None and tot["loc_med"] is None:
                 tot["loc_med"] = st["loc_med"]
-        if want_hist and st.get("thist"):
+        if want_hist and hist_cached is None and st.get("thist"):
             if tot["thist"] is None:
                 tot["thist"] = [list(x) for x in st["thist"]]
             else:
                 for a, b in zip(tot["thist"], st["thist"]):
                     a[2] += b[2]
-    if tot["thist"]:
+    if hist_cached is not None:
+        tot["thist"] = [list(x) for x in hist_cached]
+    elif tot["thist"]:
         s = sum(a[2] for a in tot["thist"]) or 1
         for a in tot["thist"]:
             a[3] = 100.0 * a[2] / s
+        if sess is not None and cache_key is not None:
+            hkey = ("hist", cache_key[0], cache_key[1], cache_key[2], cache_key[3], round(float(px), 4))
+            sess._hist_cache = (hkey, [list(x) for x in tot["thist"]])
+    if tot["thist"]:
+        pass
+    if kept_list is not None and sess is not None and cache_key is not None:
+        sess._kept_cache = (cache_key, kept_list)
     denom = tot["coat_px"] + tot["sub_raw"]
     pct = 100.0 * tot["sub_open"] / denom if denom else 0.0
+    tot["pct"] = pct
     return rows, tot, pct
 
 
@@ -687,6 +749,9 @@ class AnalyzeReq(BaseModel):
     mode: str = "width"        # width / shape / local（实验 C：局部宽度）
     loc_tile: int = 64         # local 模式：分块边长（px，分析图口径）
     loc_factor: float = 1.6    # local 模式：排除「薄于 本块基线×factor」的露底
+    # 默认用「按块数回落」；若传 auto_suggest=True 且未明确给 k，先从露底厚度猜建议值并直接按该 k 一次出结果（省掉前端二次请求）。
+    auto_suggest: bool = False
+    want_tol_sens: bool = True
     want_hist: bool = True
     detail: bool = False
     overlay: bool = True
@@ -1447,38 +1512,75 @@ def _analyze_core(sess: Session, req, ruler_hist=None, auto_warn="", ruler_full=
     bbox = _roi_bbox(shape2, masks) if rois_v else None
     msig = tuple((tuple(r["box"]), round(float(r.get("ang") or 0.0), 3)) for r in rois_v) if rois_v else None
     vkey = view.key
+    _ck = (tuple((tuple(s["rgb"]), s["role"]) for s in samples), float(req.tol), float(req.purity),
+           msig, vkey)
     labels, best, mind, t = _labels_for(sess, work, req.tol, req.purity, samples, masks, msig, vkey)
-    rows, tot, pct = _stats(labels, masks, roles, k_view, req.mode, req.want_hist, px_out,
-                     req.loc_tile, req.loc_factor)
 
-    lo_labels, _, _, _ = _labels_for(sess, work, req.tol * 0.75, req.purity, samples, masks, msig, vkey)
-    _, _, lo = _stats(lo_labels, masks, roles, k_view, req.mode, False, px_out,
-                     req.loc_tile, req.loc_factor)
-    # 缓存被上面改写，重算高容差需要原始 (best,mind,t)
-    hi_labels = cc.labels_from_parts(best, mind, t, req.tol * 1.25, req.purity)
-    _, _, hi = _stats(hi_labels, masks, roles, k_view, req.mode, False, px_out,
-                     req.loc_tile, req.loc_factor)
-    # 注意：_labels_for 内部缓存的是 best/mind/t，tol 改动不会丢，这里补回主标签
-    labels = cc.labels_from_parts(best, mind, t, req.tol, req.purity)
+    if ruler_hist is None:
+        ruler_hist = getattr(req, "ruler_hist", None) or None
+    if ruler_full is None:
+        ruler_full = getattr(req, "ruler_full", None) or None
+
+    # 一步到位建议：当 auto_suggest=True（例如按露底分布首次分析）时，先从厚度直方图求出 sug，
+    # 再直接按 k=sug 跑一次完整分析与 overlay（免去前端先 k=1 算全套再二刷）。
+    if getattr(req, "auto_suggest", False) and int(req.line_px) <= 1:
+        _th0 = None
+        hkey = ("hist", _ck[0], _ck[1], _ck[2], _ck[3], round(float(px_out), 4))
+        if getattr(sess, "_hist_cache", None) is not None and sess._hist_cache[0] == hkey:
+            _th0 = sess._hist_cache[1]
+        else:
+            _rs0, _tot0, _ = _stats(labels, masks, roles, 1, "width", True, px_out, sess=sess, cache_key=_ck + (1, "width"))
+            _th0 = _tot0.get("thist")
+        _sug0, _ = _suggest_line(ruler_hist, _th0, ruler_full)
+        if _sug0 and _sug0 > 1:
+            _k_sug0 = max(1, int(round(view.len_in(_sug0))))
+            _, _, _pct_sug0 = _stats(labels, masks, roles, _k_sug0, req.mode, False, px_out,
+                                     req.loc_tile, req.loc_factor)
+            _pct_base0 = _tot0.get("pct") if "_tot0" in locals() else None
+            if _pct_base0 is None:
+                _, _, _pct_base0 = _stats(labels, masks, roles, 1, req.mode, False, px_out,
+                                          req.loc_tile, req.loc_factor)
+            if _pct_sug0 > 0.05 * max(1e-9, _pct_base0):
+                req = req.model_copy(update={"line_px": int(min(60, max(1, _sug0)))})
+                k_view = max(1, int(round(view.len_in(req.line_px))))
+
+    rows, tot, pct = _stats(labels, masks, roles, k_view, req.mode, req.want_hist, px_out,
+                     req.loc_tile, req.loc_factor, sess=sess,
+                     cache_key=_ck + (int(k_view), str(req.mode)))
+
+    need_sens = bool(req.detail or getattr(req, "want_tol_sens", True))
+    if need_sens:
+        lo_labels, _, _, _ = _labels_for(sess, work, req.tol * 0.75, req.purity, samples, masks, msig, vkey)
+        _, _, lo = _stats(lo_labels, masks, roles, k_view, req.mode, False, px_out,
+                         req.loc_tile, req.loc_factor)
+        # 缓存被上面改写，重算高容差需要原始 (best,mind,t)
+        hi_labels = cc.labels_from_parts(best, mind, t, req.tol * 1.25, req.purity)
+        _, _, hi = _stats(hi_labels, masks, roles, k_view, req.mode, False, px_out,
+                         req.loc_tile, req.loc_factor)
+        # 注意：_labels_for 内部缓存的是 best/mind/t，tol 改动不会丢，这里补回主标签
+        labels = cc.labels_from_parts(best, mind, t, req.tol, req.purity)
+    else:
+        lo = hi = pct
 
     # 容差到底有没有用：只有 mind 落在 tol 附近的像素才会因为调 tol 改变分类，
     # 其余像素要么紧贴漆膜、要么紧贴基材，tol 怎么动都不影响。这里给前端一个判据。
     tol_eff = None
-    try:
-        _m_all = np.zeros(mind.shape, bool)
-        for _m in masks:
-            _m_all |= _m
-        _mv = mind[_m_all]
-        if _mv.size:
-            # 判据用“结果差”：tol×0.75 与 tol×1.25 各算一遍露底率，差不动就是容差无效。
-            # （只看落在边界带上的像素占比会误判：那些像素往往本来就归漆膜或未分类，不影响露底面积。）
-            tol_eff = {"lo": round(float(lo), 4), "hi": round(float(hi), 4),
-                       "delta": round(float(hi) - float(lo), 4),
-                       "median": round(float(np.median(_mv)), 2),
-                       "p90": round(float(np.percentile(_mv, 90)), 2),
-                       "auto": round(float(_auto_tol_of(_span_of(samples))), 1)}
-    except Exception:
-        tol_eff = None
+    if need_sens:
+        try:
+            _m_all = np.zeros(mind.shape, bool)
+            for _m in masks:
+                _m_all |= _m
+            _mv = mind[_m_all]
+            if _mv.size:
+                # 判据用“结果差”：tol×0.75 与 tol×1.25 各算一遍露底率，差不动就是容差无效。
+                # （只看落在边界带上的像素占比会误判：那些像素往往本来就归漆膜或未分类，不影响露底面积。）
+                tol_eff = {"lo": round(float(lo), 4), "hi": round(float(hi), 4),
+                           "delta": round(float(hi) - float(lo), 4),
+                           "median": round(float(np.median(_mv)), 2),
+                           "p90": round(float(np.percentile(_mv, 90)), 2),
+                           "auto": round(float(_auto_tol_of(_span_of(samples))), 1)}
+        except Exception:
+            tol_eff = None
 
     diag = None
     if req.detail:
@@ -2058,22 +2160,40 @@ def blocks(req: BlocksReq):
         _prof = os.environ.get("BAIGE_PROF")
         _t0 = time.time()
         keep_all = np.zeros(shape2, bool)       # 视图口径的全部块像素（画布轮廓图用）
+        msig_b = _msig(rois_v)
+        ck_b = (tuple((tuple(s["rgb"]), s["role"]) for s in samples), float(req.tol), float(req.purity),
+                msig_b, view.key, int(k), str(req.mode))
+        cached_kept = (sess._kept_cache[1]
+                       if (getattr(sess, "_kept_cache", None) is not None and sess._kept_cache[0] == ck_b)
+                       else None)
         out = []
-        for m in masks:
-            rr = np.flatnonzero(m.any(1))
-            cc_ = np.flatnonzero(m.any(0))
-            if not rr.size or not cc_.size:
-                out.append({"A": 0, "kept": 0, "denom": 0, "blocks": [], "others": 0})
-                continue
-            r0, r1, c0, c1 = rr[0], rr[-1] + 1, cc_[0], cc_[-1] + 1
-            mb = m[r0:r1, c0:c1]
-            subc = np.zeros(mb.shape, bool)
-            for j, role in enumerate(roles):
-                if role == cc.ROLE_SUB:
-                    subc |= (labels[r0:r1, c0:c1] == j)
-            subc &= mb
-            kept, _n_line, _line_area, _loc = cc.keep_mask(subc, k, req.mode,
-                                                           int(req.loc_tile), float(req.loc_factor))
+        for ri_idx, m in enumerate(masks):
+            c_hit = cached_kept[ri_idx] if (cached_kept is not None and ri_idx < len(cached_kept)) else None
+            if c_hit is not None:
+                r0, r1, c0, c1, coat_px, sub_raw, kept = c_hit
+                if kept is None:
+                    kept = np.zeros((r1 - r0, c1 - c0), bool)
+                sub_b_raw_flag = True
+            else:
+                rr = np.flatnonzero(m.any(1))
+                cc_ = np.flatnonzero(m.any(0))
+                if not rr.size or not cc_.size:
+                    out.append({"A": 0, "kept": 0, "denom": 0, "blocks": [], "others": 0})
+                    continue
+                r0, r1, c0, c1 = rr[0], rr[-1] + 1, cc_[0], cc_[-1] + 1
+                mb = m[r0:r1, c0:c1]
+                subc = np.zeros(mb.shape, bool)
+                for j, role in enumerate(roles):
+                    if role == cc.ROLE_SUB:
+                        subc |= (labels[r0:r1, c0:c1] == j)
+                subc &= mb
+                kept, _n_line, _line_area, _loc = cc.keep_mask(subc, k, req.mode,
+                                                               int(req.loc_tile), float(req.loc_factor))
+                coat_idx = [j for j, role in enumerate(roles) if role == cc.ROLE_COAT]
+                coat_px = 0
+                for j in coat_idx:
+                    coat_px += int((labels[r0:r1, c0:c1] == j)[mb].sum())
+                sub_raw = int(subc.sum())
             _th = time.time()
             comps, rest = _components_fast(kept, int(req.min_area), int(req.max_blocks))
             if _prof:
@@ -2086,11 +2206,6 @@ def blocks(req: BlocksReq):
             for (ar_, _cx_, _cy_, px0, py0, px1, py1) in comps:
                 keep_all[r0 + py0:r0 + py1 + 1, c0 + px0:c0 + px1 + 1] |= \
                     kept[py0:py1 + 1, px0:px1 + 1]
-            coat_idx = [j for j, role in enumerate(roles) if role == cc.ROLE_COAT]
-            coat_px = 0
-            for j in coat_idx:
-                coat_px += int((labels[r0:r1, c0:c1] == j)[mb].sum())
-            sub_raw = int(subc.sum())
             bl = []
             for i, (a, cx, cy, x0, y0, x1, y1) in enumerate(comps):
                 wx, wy = view.to_wire(cx + c0, cy + r0)       # 块坐标一律报 wire（画布口径）
@@ -2160,7 +2275,17 @@ def knee(req: KneeReq):
                 elif role == cc.ROLE_COAT:
                     coat += int(blk[mb].sum())
             subc &= mb
-            pieces.append((subc, coat + int(subc.sum())))
+            # 一次距离变换同时预计算：
+            # 1) _dist = _cheb_dist(subc)（腐蚀用 edge pad，避免选区边界产生假细缝）
+            # 2) _dist_max_k = _cheb_dist(eroded) 无需重复算；但在做 _sq_max 前可以提前算好每档
+            #    或用膨胀距离变换：cc._sq_max(eroded, kv_odd) 等价于 ~(_cheb_dist(~eroded, rad+1) > rad) 或直接调用 fast _sq_max
+            _max_kv = max(1, int(round(view.len_in(max(3, min(int(req.k_max), 24))))))
+            _r_max = (_max_kv if _max_kv % 2 == 1 else _max_kv + 1) // 2 + 2
+            _pad = _r_max
+            _subp = np.pad(subc, ((_pad, _pad), (_pad, _pad)), mode="edge")
+            _distp = _cheb_dist(_subp, _r_max)
+            _dist = _distp[_pad:-_pad, _pad:-_pad]
+            pieces.append((subc, _dist, coat + int(subc.sum())))
         k_max = max(3, min(int(req.k_max), 24))
         # 直接按界面口径（wire px = 滑块上的整数）扫，前端拿到就能用；
         # 视图 px 由 len_in 换算，相邻整数 wire 值有时落在同一视图档，复用上一个结果。
@@ -2168,17 +2293,28 @@ def knee(req: KneeReq):
         cache = {}
         for kw in range(1, k_max + 1):
             kv = max(1, int(round(view.len_in(kw))))
-            if kv in cache:
-                r0 = cache[kv]
+            kv_odd = kv if (kv <= 1 or kv % 2 == 1) else (kv + 1)
+            if kv_odd in cache:
+                r0 = cache[kv_odd]
                 rows.append({"k": kw, "k_view": kv, "pct": r0["pct"], "n": r0["n"]})
                 continue
             num = den = 0
             nb = 0
+            rad = kv_odd // 2
             for p in pieces:
                 if p is None:
                     continue
-                subc, d = p
-                kept, _a, _b, _c = cc.keep_mask(subc, kv, "width")
+                subc, dist, d = p
+                if kv_odd <= 1:
+                    kept = subc
+                else:
+                    eroded = dist > rad
+                    if not eroded.any():
+                        kept = eroded
+                    else:
+                        # 膨胀也改用距离变换（与 _sq_max 逐像素等价，对大 k 快 3~5 倍）
+                        ep = np.pad(eroded, ((rad, rad), (rad, rad)), mode="edge")
+                        kept = (_cheb_dist(~ep, rad + 1)[rad:-rad, rad:-rad] <= rad)
                 # 必须和 /api/blocks 用同一个连通域实现（8 邻域），否则这里的块数
                 # 会和「块确认」页的数字对不上（4 邻域会把斜向相接的块拆成两个）
                 cps = _components_fast(kept, int(req.min_area), int(req.max_blocks))[0]
@@ -2187,7 +2323,7 @@ def knee(req: KneeReq):
                 den += d
             r0 = {"k": kw, "k_view": kv,
                   "pct": round(100.0 * num / den, 3) if den else 0.0, "n": nb}
-            cache[kv] = r0
+            cache[kv_odd] = r0
             rows.append(r0)
 
     # 判据一（area）：把「k 降 1 → 露底涨多少」排成台阶，取最后一个显著台阶所在那一档。
@@ -3618,6 +3754,8 @@ def _line_model(view, labels, roles, union, lines, k, allow_flip=False):
     has_cls = bool((coat | sub).any())
     H, W = union.shape
     A, B = lf.norm(lines.get("a") or [], lines.get("b") or [])
+    A = lf._order_by(A, B)
+    B = lf._order_by(B, A)
     cells, pts, ok = lf.build_cells(A, B)
     if not ok:
         angs = sorted(set(round(L["ang"], 1) for L in A + B))
@@ -3635,9 +3773,26 @@ def _line_model(view, labels, roles, union, lines, k, allow_flip=False):
 
     # 刀缝带宽度不能大过格距的一半：小格子（这批图一格只有 10 px、刀宽 6 px）按原 k 扣，
     # 整格会被扣光 → 格子面积算成 0 被丢掉（实测 9a 认对 11×11 却丢 55 格）。
-    _gaps = [abs(A[i + 1]["rho"] - A[i]["rho"]) for i in range(len(A) - 1)]
-    _gaps += [abs(B[j + 1]["rho"] - B[j]["rho"]) for j in range(len(B) - 1)]
-    _pitch = float(np.median([g for g in _gaps if g > 1e-6] or [k * 3]))
+    # 注意：不能直接拿 rho 差当格距！远离开原点的倾斜/扇形线，±2° 倾角就能让 rho 差上百像素。
+    # 必须算相邻两根线中点在均值法线方向上的距离。
+    def _mid_gaps(fam):
+        out_g = []
+        for i in range(len(fam) - 1):
+            L0, L1 = fam[i], fam[i + 1]
+            m0x = (L0["p0"][0] + L0["p1"][0]) * 0.5
+            m0y = (L0["p0"][1] + L0["p1"][1]) * 0.5
+            m1x = (L1["p0"][0] + L1["p1"][0]) * 0.5
+            m1y = (L1["p0"][1] + L1["p1"][1]) * 0.5
+            am = math.radians(0.5 * (L0["ang"] + L1["ang"]))
+            g = abs(-(m1x - m0x) * math.sin(am) + (m1y - m0y) * math.cos(am))
+            if g > 1e-6:
+                out_g.append(g)
+        return out_g
+
+    gaps_a = _mid_gaps(A)
+    gaps_b = _mid_gaps(B)
+    _gaps = gaps_a + gaps_b
+    _pitch = float(np.median(_gaps or [k * 3]))
     k_eff = float(min(k, 0.45 * _pitch))
     k = max(1.0, k_eff)
     # 刀缝带：所有线都扣（边界线也扣，但格内本来就不含框外，不会影响结果）
@@ -3707,23 +3862,35 @@ def _line_model(view, labels, roles, union, lines, k, allow_flip=False):
     _trunc = [c for c in out_cells if c.get("clipped")]
     pct = (100.0 * (1.0 - tot_k / max(tot_a, 1.0))) if has_cls else None
     pct_all = pct
-    gaps_a = [abs(A[i + 1]["rho"] - A[i]["rho"]) for i in range(len(A) - 1)]
-    gaps_b = [abs(B[j + 1]["rho"] - B[j]["rho"]) for j in range(len(B) - 1)]
+    # 透视等格加权口径（各格物理面积相等，仅当格子面积明显近大远小才做参考报告）
+    pct_eq = (float(np.mean([c["pct"] for c in out_cells if c.get("pct") is not None]))
+              if (has_cls and out_cells) else None)
     # 回传格距（wire px）：前端刀宽还是默认 1 px 时按它给一个起点
-    _px = float(np.median(gaps_a)) if gaps_a else 0.0
-    _py = float(np.median(gaps_b)) if gaps_b else 0.0
+    _px = float(view.len_out(float(np.median(gaps_a)))) if gaps_a else 1.0
+    _py = float(view.len_out(float(np.median(gaps_b)))) if gaps_b else 1.0
     _wh = np.asarray(view.work["rgb"]).shape
     _bx0, _by0 = view.to_wire(0, 0)
     _bx1, _by1 = view.to_wire(_wh[1], _wh[0])
+    # 估算整套线族的代表倾角（用于面板展示和 R1 小标签）
+    def _mean_tilt(fam):
+        if not fam:
+            return 0.0
+        # 把接近 90° 的竖线归到 0° 附近看倾角，或接近 0°/180° 的横线归到 0° 附近
+        devs = []
+        for L in fam:
+            a = float(L["ang"]) % 180.0
+            d0 = ((a + 90.0) % 180.0) - 90.0
+            d90 = ((a) % 180.0) - 90.0
+            devs.append(d0 if abs(d0) <= abs(d90) else d90)
+        return float(np.median(devs))
+    _est_ang = round(0.5 * (_mean_tilt(A) + _mean_tilt(B)), 1)
     return {"ok": True, "warn": "", "model": True, "lines": True,
             # 前端「＋/－列行」要知道框在哪（没有 box 时 box[1] 会直接抛 undefined）
             "box": [round(_bx0, 1), round(_by0, 1), round(_bx1, 1), round(_by1, 1)],
             "cols": max(1, len(A) - 1), "rows": max(1, len(B) - 1),
-            "angle": 0.0,
-            "cols": max(1, len(A) - 1), "rows": max(1, len(B) - 1),
+            "angle": _est_ang,
             "k": float(view.len_out(k)),
-            "pitch_x": float(view.len_out(float(np.median(gaps_a)) if gaps_a else 1.0)),
-            "pitch_y": float(view.len_out(float(np.median(gaps_b)) if gaps_b else 1.0)),
+            "pitch_x": round(_px, 1), "pitch_y": round(_py, 1),
             # 线必须跟 bands/cells 一样换算回 wire 坐标，否则前端存下来的线是视图坐标，
             # 第二次回传会被再按 wire→view 转一遍，几何越算越歪（实测格子从 100 掉到 80）。
             "lines_a": [_wire_line(view, L) for L in A],
@@ -3739,7 +3906,6 @@ def _line_model(view, labels, roles, union, lines, k, allow_flip=False):
             # 期望格子数 vs 实际：差出来的那些是被「面积太小 / 落在选区外」丢掉的，
             # 前端要照着提示，否则用户只看到格子数少、不知道是线的问题
             "k_used": round(float(view.len_out(k)), 2),
-            "pitch_x": round(_px, 1), "pitch_y": round(_py, 1),
             "cells_expect": max(0, (len(A) - 1) * (len(B) - 1)),
             "cells_dropped": max(0, (len(A) - 1) * (len(B) - 1) - len(out_cells)),
             # 被框边切掉大块的格子：不计入百分比，单独报个数
@@ -3752,6 +3918,7 @@ def _line_model(view, labels, roles, union, lines, k, allow_flip=False):
                 if has_cls else None),
             "need_samples": (not has_cls),
             "total": {"pct": pct, "pct_all": pct_all,
+                      "pct_eq": (round(pct_eq, 2) if pct_eq is not None else None),
                       "area": round(tot_a * sc * sc, 1),
                       "kept": round(tot_k * sc * sc, 1),
                       "cell_area": round((tot_a / max(1, len(out_cells))) * sc * sc, 1),
@@ -4009,10 +4176,11 @@ def _sep_overlay(seam, flare, blk, view, bbox, key, fw, fh) -> str:
 
 @app.post("/api/separate")
 def api_separate(req: SepReq):
-    """按模型格网的线位把「刀缝 / 刀口崩边 / 格内脱落」分成三层各给一个数。"""
-    if req.cols < 2 or req.rows < 2:
-        raise HTTPException(400, L("先在格网里填列数/行数，再算分离（分离用的是你铺的那套线）",
-                                   "Set columns/rows first — separation uses the grid you laid out"))
+    """按模型格网或逐线线位把「刀缝 / 刀口崩边 / 格内脱落」分成三层各给一个数。"""
+    has_lines = bool(req.lines and (req.lines.get("a") or []) and (req.lines.get("b") or []))
+    if (not has_lines) and (req.cols < 2 or req.rows < 2):
+        raise HTTPException(400, L("先铺好刀缝线或填列数/行数，再算分离（分离用的是你铺的那套线）",
+                                   "Lay out the grid lines or set columns/rows first"))
     sess = get_session(req.id)
     with HEAVY_BLOCK:
         with sess.lock:
@@ -4040,29 +4208,81 @@ def api_separate(req: SepReq):
     if gray.ndim == 3:
         gray = gray @ np.array([0.299, 0.587, 0.114], np.float32)
     D = _dark_field(gray)
-
-    G = _model_geom(view, (gx0, gy0, gx1, gy1), req)
-    xb, yb = G["xb"], G["yb"]
-    k, cx, cy, ct, st = G["k"], G["cx"], G["cy"], G["ct"], G["st"]
-
-    # 距离场：旋转坐标是等距变换，所以 |U - 线位| 就是到那条线的垂直距离
     H2, W2 = shape2
-    YY, XX = np.mgrid[0:H2, 0:W2].astype(np.float32)
-    dxp, dyp = XX - cx, YY - cy
-    U = cx + dxp * ct + dyp * st
-    V = cy - dxp * st + dyp * ct
-    dU = np.full((H2, W2), 1e6, np.float32)
-    for x in xb:
-        dU = np.minimum(dU, np.abs(U - float(x)))
-    dV = np.full((H2, W2), 1e6, np.float32)
-    for y in yb:
-        dV = np.minimum(dV, np.abs(V - float(y)))
-    dist = np.minimum(dU, dV)
-
     ew = float(view.len_in(req.edge_w))
-    seam = dist <= k / 2.0
-    edge = (dist > k / 2.0) & (dist <= k / 2.0 + ew)
-    inner = (dist > k / 2.0 + ew) & union
+
+    if has_lines:
+        def _to_view_line(Ln):
+            a = float(Ln.get("ang", 0.0))
+            p0 = Ln.get("p0") or [0, 0]
+            p1 = Ln.get("p1") or [0, 0]
+            q0 = list(view.to_view(float(p0[0]), float(p0[1])))
+            q1 = list(view.to_view(float(p1[0]), float(p1[1])))
+            return {"ang": a, "rho": -q0[0] * math.sin(math.radians(a)) + q0[1] * math.cos(math.radians(a)),
+                    "p0": q0, "p1": q1}
+        A = [_to_view_line(x) for x in (req.lines.get("a") or [])]
+        B = [_to_view_line(x) for x in (req.lines.get("b") or [])]
+        A, B = lf.norm(A, B)
+        A = lf._order_by(A, B)
+        B = lf._order_by(B, A)
+        def _sep_gaps(fam):
+            g_out = []
+            for i in range(len(fam) - 1):
+                L0, L1 = fam[i], fam[i + 1]
+                m0x, m0y = (L0["p0"][0] + L0["p1"][0]) * 0.5, (L0["p0"][1] + L0["p1"][1]) * 0.5
+                m1x, m1y = (L1["p0"][0] + L1["p1"][0]) * 0.5, (L1["p0"][1] + L1["p1"][1]) * 0.5
+                am = math.radians(0.5 * (L0["ang"] + L1["ang"]))
+                g = abs(-(m1x - m0x) * math.sin(am) + (m1y - m0y) * math.cos(am))
+                if g > 1e-6:
+                    g_out.append(g)
+            return g_out
+        _sg = _sep_gaps(A) + _sep_gaps(B)
+        _spitch = float(np.median(_sg or [60.0]))
+        k = max(1.0, min(float(view.len_in(req.k_band or req.line_px or 8.0)), 0.45 * _spitch))
+        bm_seam = Image.new("L", (W2, H2), 0)
+        bd_s = ImageDraw.Draw(bm_seam)
+        bm_outer = Image.new("L", (W2, H2), 0)
+        bd_o = ImageDraw.Draw(bm_outer)
+        for _Ln in A + B:
+            bd_s.polygon([tuple(p) for p in lf.band_quad(_Ln, k, (0, 0, W2, H2))], fill=255)
+            bd_o.polygon([tuple(p) for p in lf.band_quad(_Ln, k + 2.0 * ew, (0, 0, W2, H2))], fill=255)
+        seam = np.asarray(bm_seam) > 127
+        outer = np.asarray(bm_outer) > 127
+        edge = outer & ~seam
+        inner = (~outer) & union
+        sep_cols = max(1, len(A) - 1)
+        sep_rows = max(1, len(B) - 1)
+        sep_snap_err = ""
+        sep_key_src = ("%s|%s|%s|%s" % (round(k, 2),
+                                        [(round(x["ang"], 1), round(x["rho"], 1)) for x in A],
+                                        [(round(x["ang"], 1), round(x["rho"], 1)) for x in B],
+                                        req.edge_w))
+    else:
+        G = _model_geom(view, (gx0, gy0, gx1, gy1), req)
+        xb, yb = G["xb"], G["yb"]
+        k, cx, cy, ct, st = G["k"], G["cx"], G["cy"], G["ct"], G["st"]
+
+        # 距离场：旋转坐标是等距变换，所以 |U - 线位| 就是到那条线的垂直距离
+        YY, XX = np.mgrid[0:H2, 0:W2].astype(np.float32)
+        dxp, dyp = XX - cx, YY - cy
+        U = cx + dxp * ct + dyp * st
+        V = cy - dxp * st + dyp * ct
+        dU = np.full((H2, W2), 1e6, np.float32)
+        for x in xb:
+            dU = np.minimum(dU, np.abs(U - float(x)))
+        dV = np.full((H2, W2), 1e6, np.float32)
+        for y in yb:
+            dV = np.minimum(dV, np.abs(V - float(y)))
+        dist = np.minimum(dU, dV)
+
+        seam = dist <= k / 2.0
+        edge = (dist > k / 2.0) & (dist <= k / 2.0 + ew)
+        inner = (dist > k / 2.0 + ew) & union
+        sep_cols = G["cols"]
+        sep_rows = G["rows"]
+        sep_snap_err = G["snap_err"]
+        sep_key_src = ("%s|%s|%s|%s" % (round(k, 2), [round(v, 1) for v in xb],
+                                        [round(v, 1) for v in yb], req.edge_w))
     if inner.sum() < 0.05 * max(1, int(union.sum())):
         raise HTTPException(400, L("刀宽/崩边带宽设得太大，选区里没剩多少格子了",
                                    "Blade width / edge band too wide — nothing left inside the cells"))
@@ -4086,19 +4306,18 @@ def api_separate(req: SepReq):
         p = 100.0 * n / n_inner
         sweep.append({"k": f, "pct": round(p, 2), "astm": cc.astm_class(p)})
 
-    out = {"ok": True, "cols": G["cols"], "rows": G["rows"],
+    out = {"ok": True, "cols": sep_cols, "rows": sep_rows,
            "k_wire": round(float(view.len_out(k)), 1), "edge_w": req.edge_w,
            "base_dark": round(base, 1), "k_mult": req.k_mult,
            "seam_pct": round(100.0 * float((seam & union).sum()) / max(1.0, float(union.sum())), 1),
            "flare_pct": round(pct_flare, 2), "blk_pct": round(pct_blk, 2),
            "astm": cc.astm_class(pct_flare + pct_blk), "iso": cc.iso_class(pct_flare + pct_blk),
-           "sweep": sweep, "snap_err": G["snap_err"],
+           "sweep": sweep, "snap_err": sep_snap_err,
            "cell_area": int(n_inner)}
     if req.overlay:
         key = "sep_%s_%s_%d_%d" % (
             sess.id[:8],
-            hashlib.sha1(("%s|%s|%s|%s" % (round(k, 2), [round(v, 1) for v in xb],
-                                           [round(v, 1) for v in yb], req.edge_w)).encode()).hexdigest()[:10],
+            hashlib.sha1(sep_key_src.encode()).hexdigest()[:10],
             int(req.edge_w), int(req.k_mult * 100))
         fw = int(round(sess.size[0] * view.s6))
         fh = int(round(sess.size[1] * view.s6))
@@ -4317,155 +4536,73 @@ def api_grid(req: GridReq):
         gray = gray.mean(2)
     sub = np.ascontiguousarray(gray[gy0:gy1, gx0:gx1]).clip(0, 255).astype(np.uint8)
 
+    # ── 统一逐线几何入口（v2.82）：历史正交格网请求自动转为两族正交线，统一进 _line_model ──
+    if req.model and (not req.lines) and (not req.auto_lines) and req.cols >= 2 and req.rows >= 2:
+        _bw = max(4.0, float(gx1 - gx0))
+        _bh = max(4.0, float(gy1 - gy0))
+        _cx, _cy = 0.5 * (gx0 + gx1), 0.5 * (gy0 + gy1)
+        _ang = float(req.angle or 0.0)
+        _th = math.radians(_ang)
+        _ca, _sa = math.cos(_th), math.sin(_th)
+        def _rotp(du, dv):
+            return [_cx + du * _ca - dv * _sa, _cy + du * _sa + dv * _ca]
+        _aa, _bb = [], []
+        for _i in range(req.cols + 1):
+            _du = (_i - req.cols / 2.0) * (_bw / req.cols)
+            _p0 = _rotp(_du, gy0 - _cy)
+            _p1 = _rotp(_du, gy1 - _cy)
+            _a = round(90.0 + _ang, 2)
+            _r = math.radians(_a)
+            _aa.append({"ang": _a, "rho": -_p0[0] * math.sin(_r) + _p0[1] * math.cos(_r),
+                        "p0": list(view.to_wire(_p0[0], _p0[1])),
+                        "p1": list(view.to_wire(_p1[0], _p1[1]))})
+        for _j in range(req.rows + 1):
+            _dv = (_j - req.rows / 2.0) * (_bh / req.rows)
+            _p0 = _rotp(gx0 - _cx, _dv)
+            _p1 = _rotp(gx1 - _cx, _dv)
+            _a = round(_ang, 2)
+            _r = math.radians(_a)
+            _bb.append({"ang": _a, "rho": -_p0[0] * math.sin(_r) + _p0[1] * math.cos(_r),
+                        "p0": list(view.to_wire(_p0[0], _p0[1])),
+                        "p1": list(view.to_wire(_p1[0], _p1[1]))})
+        req = req.model_copy(update={"lines": {"a": _aa, "b": _bb}, "auto_lines": False})
+
     # ── 逐线模式（v2.52）：不要行列数，线由检测/人给，每根线自己的角度和位置 ──────
     if req.auto_lines or req.lines:
         lines = req.lines
         if (not lines) and req.auto_lines:
-            # 认线用「投影剖面 + 双边缘合并」那套（detect_lines5），并且**放大 2 倍**再认：
-            # 这批图一个格子只有 9~10 px，放大后自相关/剖面才站得住（实测全对数 1/11 → 3/11）。
-            _s2 = 2
-            # 框画大了（把格子外的背景/划痕也框进来）认线会直接失败，而"收紧一点"往往就成。
-            # 所以按 100% / 92% / 84% / 76% 由外往内试几档，取第一个认成功的；
-            # 这一步是为了让"手画的框不太准"不再等于"认不出来"。
-            det = None
+            # v2.81 统一认线：结构张量找两主方向（允许任意斜交）+ 重叠条带投影链式拟合
+            # （不假设 90° 正交、不假设 11 刀、不假设全局平行）。若 v2 失败则回退一次 detect_lines5。
             _h0, _w0 = sub.shape[:2]
-            # 时间预算：一次 detect_lines5 在线上机器要好几秒，四档全试就是十几秒，
-            # 前端“正在计算”一直转（用户：计算停不下来）。超过预算就不再试下一档。
-            # 时间预算必须**大于**四档（现在三档）全跑一遍的最坏耗时，否则同一个框在机器忙的时候
-            # 会跑到一半就停，不同档给不同结果 —— 用户看到的就是“有时线会乱，有时不会”。
-            # 认线结果是可复现优先，慢就慢（有缓存，同框第二次 0.3s）。
-            _t_budget = float(os.environ.get("BAIGE_DET_BUDGET", "60.0"))
             _dcache = globals().setdefault("_DET_CACHE", {})
-            _t0 = time.time()
-
-            # ── 选哪一档：以前「取第一个成功」，于是同一个框一次给 9×6、一次给 7×4 ──
-            # 现在拿**这张图的格距**当尺子给每档打分，取得分最好的一档：
-            # 间距该≈格距、线数该≈边长/格距+1；间距只有格距一半的（双重缝）重罚。
-            # 同一张图同一个框 → 同一套分 → 同一个结果，不再抖。
-            try:
-                _ref = _count_estimate_cached((req.id, req.res, gx0, gy0, gx1, gy1), gray,
-                                              (gx0, gy0, gx1, gy1))
-            except Exception:
-                _ref = None
-            _pp = getattr(sess, "gm_pitch", None) or (None, None)
-            _px = (_ref or {}).get("pitch_x") or _pp[0]
-            _py = (_ref or {}).get("pitch_y") or _pp[1]
-
-            def _fit(dd):
-                """0 = 最像；越大越不像。没有格距参照时恒为 0（等于沿用“先成功先用”）。"""
-                if not dd or not dd.get("ok"):
-                    return 1e6
-                sc = 0.0
-                for fam, pref, span in (("a", _px, _w0), ("b", _py, _h0)):
-                    LL = dd.get(fam) or []
-                    if len(LL) < 2:
-                        return 1e6
-                    mid = sorted(((x["p0"][0] + x["p1"][0]) / 2.0 if fam == "a"
-                                  else (x["p0"][1] + x["p1"][1]) / 2.0) for x in LL)
-                    gaps = [b2 - a2 for a2, b2 in zip(mid, mid[1:]) if b2 - a2 > 1e-6]
-                    g = float(np.median(gaps)) if gaps else 0.0
-                    # 间距抖动 = 线咬在刀缝的一侧而不是中心（用户说的“对不准”）。
-                    # 实测同一个框：一档给 72~82（极差 10），另一档给 74~79（极差 5），后者才对。
-                    if len(gaps) >= 3 and g > 2:
-                        sc += 0.45 * float(np.std(gaps))      # 单位是 px：抖 ±3px 加 1.4 分
-                    if pref and pref > 2:
-                        if g > 0:
-                            sc += 3.0 * abs(g / pref - 1.0)
-                            if g < 0.45 * pref:
-                                sc += 3.0            # 双重缝：一格认成两格
-                        sc += 0.8 * abs(len(LL) - round(span / pref + 1.0))
-                return sc
-
-            _best, _best_fit = None, 1e9
-            _levels_tried = []
-            # 试哪几档（可配）：档数直接乘耗时。用户那个 786×784 的框三档跑了 31 s，
-            # 读屏上就是“挂了”。默认两档，需要时可以 BAIGE_DET_LEVELS=1.0,0.92,0.84 加回来。
-            for _tight in [float(v) for v in
-                           (os.environ.get("BAIGE_DET_LEVELS") or "1.0,0.92").split(",") if v.strip()]:
-                _levels_tried.append(_tight)
-                # 够好就收：实测用户那个 786×784 的框，三档分别是 fit 3.12 / 3.26 / 8.16，
-                # 最好的是第一档——却因为阈值 1.2 陪跑了两档，19 s 变 7 s 的差距就在这里。
-                # 3.5 的取值保证“第一档明显不像（>3.5）时仍会往下试”。
-                # 准确优先：门槛回到 1.2。3.5 那种“快”是用第二档更整齐的线换来的，
-                # 用户一眼就看出来“对不准”，不划算。现在靠「间距抖动」打分选档，
-                # 慢也慢在看得见的地方（左下角有秒数）。
-                if _best is not None and _best_fit <= 1.2:
-                    break                            # 已经贴合格距，不再多算
-                if _best is not None and time.time() - _t0 > _t_budget:
-                    break
-                _mw = int(round(_w0 * (1.0 - _tight) / 2.0))
-                _mh = int(round(_h0 * (1.0 - _tight) / 2.0))
-                if _w0 - 2 * _mw < 40 or _h0 - 2 * _mh < 40:
-                    continue
-                _c = sub[_mh:_h0 - _mh, _mw:_w0 - _mw]
-                # ── 大框按原分辨率认线（不放大、不下采样）─────────────────────
-                # 放大/回缩会让族角度多偏约 4°：同一个 719 框，原分辨率认出来 -3.0°，
-                # 走放大+LANCZOS 之后是 -7.0°，而 585px 上 4° 就是 40px ≈ 半个格距
-                # —— 正是“一头压第二条缝、另一头压第一条缝”的来源。
-                # 顺带把 rho 也换算到 ROI 坐标（以前只换 p0/p1，rho 留在裁图缩放帧里，
-                # 面板“间距 0×0 px”和 _line_model 的格距都因此算错）。
-                if min(_c.shape[:2]) >= 400 and _tight >= 0.999:
-                    _dk = (req.id, req.res, gx0, gy0, _w0, _h0, -1.0)
-                    _hit = _dcache.get(_dk)
-                    if _hit is not None:
-                        _f = _fit(_hit)
-                        if _f < _best_fit:
-                            _best, _best_fit = _hit, _f
-                        continue
-                    _dn = lf.detect_lines5(_c.astype(np.float32), (0, 0, _c.shape[1], _c.shape[0]))
-                    if _dn.get("ok"):
-                        for k2 in ("a", "b"):
-                            for Ln in _dn[k2]:
-                                _ar = math.radians(float(Ln.get("ang") or 0.0))
-                                Ln["rho"] = float(Ln.get("rho") or 0.0) - _mw * math.sin(_ar) + _mh * math.cos(_ar)
-                                Ln["p0"] = [Ln["p0"][0] + _mw, Ln["p0"][1] + _mh]
-                                Ln["p1"] = [Ln["p1"][0] + _mw, Ln["p1"][1] + _mh]
-                        _dn["tight"] = -1.0
-                        _dcache[_dk] = _dn
-                        _f = _fit(_dn)
-                        if _f < _best_fit:
-                            _best, _best_fit = _dn, _f
-                    continue
-                # 紧了之后框小了，再放大 2 倍意义不大且更慢：只对「原框」用 2×，收紧档用 1.5×
-                _dk = (req.id, req.res, gx0, gy0, _w0, _h0, _tight)
-                _hit = _dcache.get(_dk)
-                if _hit is not None:
-                    _f = _fit(_hit)
-                    if _f < _best_fit:
-                        _best, _best_fit = _hit, _f
-                    continue
-                # 放大倍数按“这块裁图多大”定，不是一律 2×：
-                # 小格子（一格 9~10 px）必须放大才站得住，但 649×341 这种大框已经够了，
-                # 再放大 2× 只会让 detect_lines5 慢十几秒（线上就是“计算停不下来”）。
-                _sc = max(1.0, min(float(_s2), 700.0 / max(1, max(_c.shape[:2]))))
-                _up = Image.fromarray(_c, "L").resize((int(_c.shape[1] * _sc), int(_c.shape[0] * _sc)), Image.LANCZOS)
-                _up_a = np.asarray(_up).astype(np.float32)
-                _d = lf.detect_lines5(_up_a, (0, 0, _up_a.shape[1], _up_a.shape[0]))
-                if not _d.get("ok"):
-                    _dcache[_dk] = _d          # 失败也记住，别在同一个框上反复算
-                if _d.get("ok"):
-                    for k2 in ("a", "b"):                       # 换成「相对整框」的坐标
-                        for Ln in _d[k2]:
-                            Ln["p0"] = [Ln["p0"][0] / _sc + _mw, Ln["p0"][1] / _sc + _mh]
-                            Ln["p1"] = [Ln["p1"][0] / _sc + _mw, Ln["p1"][1] / _sc + _mh]
-                    _d["tight"] = _tight
-                    _dcache[_dk] = _d
-                _f = _fit(_d)
-                if os.environ.get("BAIGE_DET_DEBUG"):
-                    print("[det] tight=%.2f ok=%s fit=%.2f a=%d b=%d" % (
-                        _tight, bool(_d.get("ok")), _f,
-                        len(_d.get("a") or []), len(_d.get("b") or [])), flush=True)
-                if _f < _best_fit:
-                    _best, _best_fit = _d, _f
-            _up = None
-            det = _best if _best is not None else {"ok": False, "why": "none", "a": [], "b": []}
-            # 坐标上面已经在循环里换算回「整框」了，这里不能再除一次 _s2
+            _dk = ("v2", req.id, req.res, gx0, gy0, _w0, _h0)
+            det = _dcache.get(_dk)
+            if det is None:
+                det = lf.detect_lines_v2(sub.astype(np.float32), (0, 0, _w0, _h0))
+                if not det.get("ok"):
+                    # 兜底：若条带法未凑够线，尝试收紧 8% 再跑一次 v2
+                    _mw = int(round(_w0 * 0.04))
+                    _mh = int(round(_h0 * 0.04))
+                    if _w0 - 2 * _mw >= 40 and _h0 - 2 * _mh >= 40:
+                        _c2 = sub[_mh:_h0 - _mh, _mw:_w0 - _mw]
+                        _d2 = lf.detect_lines_v2(_c2.astype(np.float32), (0, 0, _c2.shape[1], _c2.shape[0]))
+                        if _d2.get("ok"):
+                            for k2 in ("a", "b"):
+                                for Ln in _d2[k2]:
+                                    _ar = math.radians(float(Ln.get("ang") or 0.0))
+                                    Ln["rho"] = float(Ln.get("rho") or 0.0) - _mw * math.sin(_ar) + _mh * math.cos(_ar)
+                                    Ln["p0"] = [Ln["p0"][0] + _mw, Ln["p0"][1] + _mh]
+                                    Ln["p1"] = [Ln["p1"][0] + _mw, Ln["p1"][1] + _mh]
+                            det = _d2
+                _dcache[_dk] = det
+            _best_fit = 0.0
+            _levels_tried = ["v2"]
             if not det.get("ok"):
                 return {"ok": False, "warn": "grid.nolines", "det": det,
                         "reason": L("没认出成对的两族刀缝（%s）——把框贴着整片百格画紧一点，"
-                                    "或在「刀缝」页手动补线" % det.get("why", ""),
-                                    "Could not trace two families of cuts (%s) — frame the grid tightly "
-                                    "or add the lines by hand" % det.get("why", ""))}
+                                    "或点「铺格模板」按列/行生成再拖线" % det.get("why", ""),
+                                    "Could not trace two families of cuts (%s) — frame tightly "
+                                    "or use a grid template and adjust" % det.get("why", ""))}
             lines = {"a": det["a"], "b": det["b"]}
         # 坐标口径：检测出来的线在「子图」坐标（要加 gx0/gy0）；
         # 前端传来的线是 wire 坐标（要按视图缩放换算，角度不变）
@@ -4593,7 +4730,12 @@ def api_grid(req: GridReq):
         if (not req.lines) and req.auto_lines:
             # 诊断用：哪一档被选中、评分多少（前端不显示，看日志/接口排障用）
             out["det"] = {"tight": det.get("tight"), "fit": round(float(_best_fit), 2),
-                          "levels": _levels_tried}
+                          "levels": _levels_tried,
+                          "w_est": det.get("w_est"),
+                          "polarity": det.get("polarity")}
+            if det.get("w_est"):
+                out["trace"]["w_x"] = round(float(view.len_out(det.get("w_x") or det["w_est"])), 1)
+                out["trace"]["w_y"] = round(float(view.len_out(det.get("w_y") or det["w_est"])), 1)
         # 面板提示：框边离最近的刀缝多远（不管这一轮是认线还是带线回算，都要给）
         try:
             def _med_gap(fam):
@@ -4621,6 +4763,7 @@ def api_grid(req: GridReq):
             }
         except Exception:
             pass
+        if req.overlay:
             try:
                 side = _res_to_side(req.res, sess.full_img())
                 out["overlay_url"] = _build_overlay(
@@ -4633,7 +4776,9 @@ def api_grid(req: GridReq):
                 out["overlay_url"] = None
         return out
 
-    if req.model and (req.auto_counts or req.auto_cols or req.auto_rows or (req.cols >= 2 and req.rows >= 2)):
+    if req.model:
+        return {"ok": False, "warn": "grid.nolines",
+                "reason": L("先框出百格选区或点模板铺线", "Frame the grid or seed lines from a template first")}
         cnt = None
         want_c = req.auto_counts or req.auto_cols
         want_r = req.auto_counts or req.auto_rows

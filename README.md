@@ -2,8 +2,6 @@
 
 A web tool that turns cross-cut (cross-hatch) adhesion tests from eyeball comparison into reproducible numbers, following **ASTM D3359 Method B / ISO 2409 / GB/T 9286**.
 
-*Developed with the DeepSeek API* — see the badge in the app's top bar.
-
 Frame each cross-hatched area, pick two reference colours (intact coating / exposed substrate), and the tool removes the lattice cuts, measures how much coating actually came off, and reports per-region percentages with ASTM / ISO grades.
 
 ![UI overview](docs/img/ui-overview.jpg)

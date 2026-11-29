@@ -41,7 +41,7 @@ MIRROR = "https://pypi.tuna.tsinghua.edu.cn/simple"
 
 MSG = {
     "zh": {
-        "title": "百格附着力图像分析 — 本地版（用 DeepSeek API 开发）",
+        "title": "百格附着力图像分析 — 本地版",
         "py_old": "需要 Python %d.%d 或更高版本，当前是 %d.%d。\n"
                   "      Windows：到 python.org 下载安装（安装时勾选 Add python.exe to PATH）\n"
                   "      Linux：sudo apt install python3 python3-venv",
@@ -65,7 +65,7 @@ MSG = {
         "err_prefix": "[错误] ",
     },
     "en": {
-        "title": "Baige Cross-Cut Analyzer — local build (developed with the DeepSeek API)",
+        "title": "Baige Cross-Cut Analyzer — local build",
         "py_old": "Python %d.%d or newer is required, found %d.%d.\n"
                   "      Windows: install from python.org and tick 'Add python.exe to PATH'\n"
                   "      Linux:   sudo apt install python3 python3-venv",

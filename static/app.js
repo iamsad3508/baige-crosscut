@@ -37,7 +37,7 @@ const S = {
   // 格网里「人改过」的标记：改了就不再让自动值覆盖（用户明确要求保留手改）
   gmColsManual: false, gmRowsManual: false, gmAngManual: false,
   gmCountsSig: '', gmAutoSig: '', samplesManual: false,
-  gmLine: false, gmLines: null, lastGm: null,   // 逐线模式：线集合（每根线自己的角度/位置）
+  gmLine: true, gmLines: null, lastGm: null,    // 默认统一走逐线四边形几何（支持非直角/不平行/不等距）
   gmLinesSig: '', gmLinesManual: false,         // 线集合是按哪个选区算的 / 是不是人手工改过的
 };
 
@@ -359,7 +359,7 @@ function drawModelGrid() {
   ctx.lineWidth = 1;
   for (const c of g.cells) { gmPath(sh(c.quad)); ctx.stroke(); }
 
-  // 逐线模式：把每根线的「中心点 + 两个端点」画出来（用户要的就是这个对位参考）
+  // 逐线模式下：先做一次选区框高亮/标签，再叠画线（不阻塞任何其它信息）
   if (S.gmLine && S.gmLines) {
     const dg3 = S.drag || {};
     const dot = (pt, r, col, ring) => {
@@ -511,9 +511,10 @@ function gmBody(extra) {
     // 认线失败一次之后就不再赌认线，改走「按格距数格子」（否则每次都白发一轮请求）
     auto_lines: (S.gmLine && !S.gmLines && !S.gmLatticeTry) || false,
     lines: (S.gmLine && S.gmLines) || null,        // 颜色是自动分的 → 允许服务端按格内面积纠正角色
-    cols: +$('#gmCols').value || 0, rows: +$('#gmRows').value || 0,
-    // 刀宽与「忽略细线宽度」合成一个数（S.line）：同一个物理量，两个框只会互相打架
-    angle: +$('#gmAng').value || 0, k_band: S.line || 0,
+    cols: +($('#gmCols') ? $('#gmCols').value : 0) || 0,
+    rows: +($('#gmRows') ? $('#gmRows').value : 0) || 0,
+    angle: +($('#gmAng') ? $('#gmAng').value : 0) || 0,
+    k_band: S.line || 0,
     ox: S.gmOff.ox, oy: S.gmOff.oy,
     line_dx: S.gmOff.dx.slice(), line_dy: S.gmOff.dy.slice(),
     overlay: !!S.showOverlay,
@@ -523,46 +524,6 @@ function gmBody(extra) {
 /* 选区的“位置签名”：框挪了才重新认格数/重新分色，参数一动就重来只会让数字跳 */
 function gmRoiSig() {
   return JSON.stringify(S.rois.map(r => r.box.map(v => Math.round(v))));
-}
-
-/* 刀缝分离：用上面那套线位把「刀缝 / 刀口崩边 / 格内脱落」分成三层各给一个数。
-   几何（列数/行数/歪角/刀宽/拖线/对线）全部来自模型格网，这里只多做一件事——
-   把缝外 EDGE 宽度内比漆膜更暗的那圈单独计数，不和格内脱落揉在一起。 */
-async function runSep() {
-  if (!S.id) { setStatus(T('先打开一张图', 'Open an image first')); return; }
-  if (!S.rois.length) { setStatus(T('先在图上框住整片百格', 'Draw a region around the grid first')); return; }
-  if (!(+$('#gmCols').value >= 2) || !(+$('#gmRows').value >= 2)) {
-    setStatus(T('先在格网里填列数/行数', 'Set columns/rows first')); return;
-  }
-  if (S.busy) return;
-  setBusy(true, T('分离刀缝（按你设的列/行切）…', 'Splitting the cuts (by your columns/rows)…'),
-          [bgBoxText(), $('#gmCols').value + '×' + $('#gmRows').value + T(' 列行', ' cols×rows')].filter(Boolean).join(' · '));
-  setStatus(T('正在分离刀缝…', 'Separating the cuts…'));
-  const out = $('#sepOut');
-  try {
-    if (!S.samples.length) { S.gmAuto = false; await gmAutoSample(true); }
-    const b = gmBody({
-      edge_w: Math.max(0, +$('#sepEdge').value || 0),
-      k_mult: Math.max(1.05, +$('#sepK').value || 1.5),
-      overlay: true,
-    });
-    const r = await post('api/separate', b);
-    if (!r.ok) throw new Error(r.reason || T('分离失败', 'separation failed'));
-    if (r.overlay_url) { S.showOverlay = true; if ($('#chkOverlay')) $('#chkOverlay').checked = true; loadOverlay(r.overlay_url); }
-    const pct = r.flare_pct + r.blk_pct;
-    out.innerHTML = T(
-      `刀缝带 <b>${fmt(r.seam_pct, 1)}%</b> 的选区（扣掉）　｜　刀口崩边 <b>${fmt(r.flare_pct, 2)}%</b>　｜　格内成块露底 <b>${fmt(r.blk_pct, 2)}%</b><br>`
-      + `→ 按「崩边+格内」算 <b>${fmt(pct, 2)}%</b> · ${r.astm}　｜　k=${r.k_mult} 时阈值随 k 变：`
-      + r.sweep.map(x => `${x.k}→${x.pct}%`).join(' / '),
-      `cut band <b>${fmt(r.seam_pct, 1)}%</b> of region (excluded) | edge flaking <b>${fmt(r.flare_pct, 2)}%</b> | flakes inside cells <b>${fmt(r.blk_pct, 2)}%</b><br>`
-      + `→ counting flaking only: <b>${fmt(pct, 2)}%</b> · ${r.astm} | sweep: `
-      + r.sweep.map(x => `${x.k}→${x.pct}%`).join(' / '));
-    setStatus(T('分离完成：蓝=刀缝、橙=崩边、红=格内成块露底',
-                'Done — blue = cut, orange = edge flaking, red = flakes inside cells'));
-  } catch (e) {
-    out.textContent = T('分离失败：', 'Failed: ') + (e.message || e);
-    setStatus(String(e.message || e));
-  } finally { setBusy(false); }
 }
 
 /* 列/行填的是「格子」数，刀线 = 格子数 + 1；把这层换算直接写在界面上，免得填反 */
@@ -626,6 +587,8 @@ function gmSummary(g) {
       + 'click coating then bare, or press "Auto colours"');
   }
   return T('框选区脱落 ', 'removal ') + fmt(g.total.pct, 1) + '% · '
+    + (g.total.pct_eq != null && Math.abs(g.total.pct_eq - g.total.pct) >= 0.8
+       ? T('等格平均 ', 'cell-avg ') + fmt(g.total.pct_eq, 1) + '% · ' : '')
     + T('未脱落 ', 'left ') + gmAreaText(g.total.kept) + ' / ' + gmAreaText(g.total.area)
     + ' · ' + g.cols + '×' + g.rows + ' · ' + T('刀宽 ', 'blade ') + Math.round(g.k) + 'px'
     + ' · ' + T('格距 ', 'pitch ') + Math.round(g.pitch_x) + '×' + Math.round(g.pitch_y) + 'px'
@@ -752,11 +715,12 @@ async function runModelGrid(extra) {
     const g = await post('api/grid', gmBody(extra));
     // 选区在请求途中被删/移动过 → 这次结果作废（否则删完选区，格网又被旧响应贴回来）
     if (rsig0 !== gmRoiSig()) return;
-    // 新图默认刀宽是 1 px，格网里刀宽=扣掉的刀缝带：用实测缝宽当起点，再重算一次。
-    // （格网判法不再跑像素分析，就没有人给刀宽兜底了 —— 1 px 会把整条缝都算成格内脱落。）
+    // 逐线模式：优先用自动测量出的真实缝宽（det.w_x）起算；没量到再用格距的 0.22 估算。
     if (!S.lineManual && (S.lineSrc === 'default' || S.lineSrc === 'keep')
         && g.ok && g.trace && g.trace.w_x > 1.5 && Math.abs(g.trace.w_x - S.line) > 0.5) {
-      S.line = Math.max(1, Math.round(g.trace.w_x));
+      const wInit = Math.max(2, Math.min(60, Math.round(g.trace.w_x)));
+      S.line = wInit;
+      S.lineAuto = wInit;
       markLineSrc('auto');
       if ($('#rngLine')) $('#rngLine').value = Math.min(25, S.line);
       if ($('#numLine')) $('#numLine').value = S.line;
@@ -850,7 +814,7 @@ async function runModelGrid(extra) {
       autoNote += (autoNote ? '　·　' : '') + T(`格数没认出来（周期不规整），先按 ${g.cols}×${g.rows} 铺；不对就把框收紧一点或改数字`,
                    `Could not count cells (irregular pitch) — using ${g.cols}×${g.rows}; tighten the frame or edit the numbers`);
     }
-    if (!S.gmAngManual && typeof g.angle === 'number' && Math.abs(g.angle - (+$('#gmAng').value || 0)) > 0.05) {
+    if (!S.gmAngManual && typeof g.angle === 'number' && $('#gmAng') && Math.abs(g.angle - (+$('#gmAng').value || 0)) > 0.05) {
       $('#gmAng').value = g.angle;
       autoNote += (autoNote ? '　·　' : '') + T(`歪角自动估到 ${g.angle}°`, `Tilt auto-estimated at ${g.angle}°`);
     } else if (!S.gmAngManual && g.angle_est != null && Math.abs(g.angle_est) < 0.2) {
@@ -2161,6 +2125,8 @@ function payload() {
     soft: false,                      // 软权重已撤下，不再参与计算
     roi_native: !!S.roiNative,
     want_suggest: (S.exmode === 'width'),    // 按块数回落时 k 由判法定，别让服务器再猜一遍
+    auto_suggest: (S.exmode === 'width' && !S.widthTouched && !S.suggRetry && S.line <= 1),
+    want_tol_sens: !!S.detail,               // 仅开「诊断明细」才额外算 0.75/1.25× 容差敏感性，平时省 2 遍形态学
   };
 }
 
@@ -2534,13 +2500,14 @@ async function analyze() {
       S.blocksTimer = setTimeout(() => listBlocks(true), 450);   // 拖框/调 k 时合并成一次
     }
     if (S.suggestHold == null) { S.suggest = r.suggest_px; S.suggestSrc = r.suggest_src; }
-    // 按宽度模式：服务器给的建议值（按露底厚度猜的刀缝宽度）当这张图的起点
+    // 按宽度模式：服务器一步到位带回建议值（若 k=1 且没给过 suggest，兼容更新一下 UI）
     if (S.exmode === 'width' && !S.widthTouched && !S.suggRetry) {
+      const kSrv = (r.analysis && typeof r.analysis.k_wire === 'number') ? r.analysis.k_wire : null;
       const hasSug = (typeof r.suggest_px === 'number' && r.suggest_px >= 1);
-      const want = hasSug ? clamp(Math.round(r.suggest_px), 1, 60) : 1;   // 拒绝给建议 → 用 1 px
+      const want = (kSrv && kSrv > 1) ? kSrv : (hasSug ? clamp(Math.round(r.suggest_px), 1, 60) : 1);
       if (!S.lineManual) { markLineSrc(hasSug ? 'suggest' : 'fallback'); try { renderKnee(); } catch (_) {} }
+      S.suggRetry = true;
       if (want !== S.line) {
-        S.suggRetry = true;
         S.line = want;
         $('#rngLine').value = Math.min(25, S.line); $('#numLine').value = S.line;
         try { localStorage.setItem('baige.line', String(S.line)); } catch (_) {}
@@ -2549,9 +2516,10 @@ async function analyze() {
               'By bare distribution: starting from the suggested ' + S.line + ' px (' + (r.suggest_src || 'bare thickness') + ', you can change it)')
           : T('按露底分布：给不出可信阈值（照建议会把真实脱落删掉），先用 1 px；可到 k 曲线里手挑一档',
               'By bare distribution: no trustworthy threshold (following the suggestion deletes real removal) — starting at 1 px; pick a row in the k table instead'));
-        { const _my = my; setTimeout(() => { if (S.seq === _my) analyze(); }, 0); return; }
+        if (!(kSrv && kSrv === want)) {
+          const _my = my; setTimeout(() => { if (S.seq === _my) analyze(); }, 0); return;
+        }
       }
-      S.suggRetry = true;
     }
     S.span = r.span;
     updateTolHint(r);
@@ -2894,9 +2862,8 @@ async function runSemi() {
     if (typeof det.tol === 'number') { S.tol = det.tol; $('#rngTol').value = S.tol; $('#numTol').value = S.tol; }
     if (det.span != null) S.span = det.span;
     syncParams(); syncSampleUI();
-    // 判法=刀缝格网：格网的刀宽就是「忽略细线宽度」，k 曲线（按块数回落）在这里没有意义。
-    // 以前无条件跑 ensureKnee()，于是选了格网还去扫一遍 k，用户看到的就是“半自动一开就开始算块回落”。
-    const _gridMode = (S.exmode === 'grid' || S.gmLine);
+    // 仅当当前判法是刀缝格网时才走格网分支；不能再用 S.gmLine（它默认恒为 true）
+    const _gridMode = (S.exmode === 'grid');
     if (_gridMode) {
       // 色样已经认好，剩下的交给格网那条路（它自己认缝、铺格、统计，并且自己管左下角的进度）
       if (my !== S.seq) return;
@@ -3444,19 +3411,14 @@ $('#chkRoiNative').onchange = e => setRoiNative(e.target.checked);
    旧记录里存的 shape/local/auto 已停用，打开时一律按「按宽度」+ 记录里的 k 还原，
    并在状态栏说明数字可能与存档不同。*/
 const EXMODE_TXT = {
-  auto_blk: '按块数回落：自动扫 k=1…16，块数先从低急升到峰值、再回落。①取过峰值后第一档块数 ≤ 峰值 25% 的 k；②若进这一档时露底还在大跌（≥2 个百分点），说明还没走平，继续往下一档；③走平的那一档当刀缝宽度，再按这个宽度算。扫一次约 4 秒；下面的曲线可以点任意一档手动覆盖。',
-  width: '按露底分布：看露底厚度分布给一个刀缝阈值（薄结构占主导时才信它），比阈值粗的算脱落、其余全算刀缝。这个值你可以随时手改；换个判法再回来会重算。',
-  grid: '按刀缝格网（半自动）：先把每条刀缝认出来、线铺在缝正中，再逐格统计；列/行在「框选」页，刀宽就是上面那个「忽略细线宽度」。框完选区会自动跑完分色→认缝→铺格→统计，不用再点按钮；改列/行/刀宽会立刻重跑。'
+  auto_blk: '自动扫 k=1…16，按块数回落取刀缝宽；可点下表任意档。',
+  width: '按露底厚度给出建议阈值，可直接拖动上方滑块调整。',
+  grid: '框完自动分色并认两族刀缝（支持斜交/透视/不等距），可在图上拖中点平移、拖两端转角度。'
 };
 const EXMODE_TXT_EN = {
-  auto_blk: 'By block count: automatically scans k=1…16. The block count rises steeply to a peak, then falls. '
-    + '(1) take the first k past the peak whose block count is ≤25% of the peak; (2) if the bare area is still '
-    + 'dropping sharply (≥2 pp) at that k, the curve has not levelled off — keep going; (3) the first level k is '
-    + 'the cut width, and the result is computed with it. One scan takes ~4 s; click any row of the curve to '
-    + 'override it by hand.',
-  width: 'By bare distribution: derives a cut threshold from the distribution of bare-pixel thickness (only '
-    + 'trustworthy when thin structures dominate). Anything thicker than the threshold counts as removal, the '
-    + 'rest as cuts. You can change the value at any time; switching the method and coming back recomputes it.'
+  auto_blk: 'Scans k=1…16 by block-count drop; click any row below to override.',
+  width: 'Suggests threshold from bare-area thickness; adjust with the slider above.',
+  grid: 'Auto-samples and traces both cut families (oblique & uneven OK); drag midpoint to move, ends to rotate.'
 };
 function exmodeTxt(v) { return I18N.lang === 'en' ? (EXMODE_TXT_EN[v] || '') : (EXMODE_TXT[v] || ''); }
 const RETIRED_MODES = { auto: 1, shape: 1, local: 1 };
@@ -3944,15 +3906,18 @@ async function openRecord(rid) {
       S.gmOff = { ox: S.gmRec.ox || 0, oy: S.gmRec.oy || 0,
                   dx: (S.gmRec.line_dx || []).slice(), dy: (S.gmRec.line_dy || []).slice() };
       S.gmSnap = !!S.gmRec.snap;
-      // 逐线模式还原（v2.59）：旧记录里没有这两项就按普通格网处理
+      // 统一逐线几何还原：如果老记录存了 cols/rows 且无 lines，保持 S.gmLine=true 让后端转换
       if ('line_mode' in S.gmRec) {
-        S.gmLine = !!S.gmRec.line_mode;
-        if ($('#chkLine')) $('#chkLine').checked = S.gmLine;
-        S.gmLines = (S.gmLine && S.gmRec.lines && S.gmRec.lines.a && S.gmRec.lines.b)
+        S.gmLine = true;
+        if ($('#chkLine')) $('#chkLine').checked = true;
+        S.gmLines = (S.gmRec.lines && S.gmRec.lines.a && S.gmRec.lines.b)
           ? { a: S.gmRec.lines.a.slice(), b: S.gmRec.lines.b.slice() } : null;
         S.gmLinesManual = !!S.gmLines;
         S.gmLinesSig = gmRoiSig();
         if (S.gmLines) gmLinesSpanAll();
+      } else {
+        S.gmLine = true;
+        S.gmLines = null;
       }
       // 记录里存的列/行/歪角是当时的人工值：标成手改，别让自动认格数/自动定角把它覆盖掉
       S.gmColsManual = true; S.gmRowsManual = true; S.gmAngManual = true;
@@ -4048,18 +4013,17 @@ async function refreshRecCount() {
     if (r && r.ok) $('#recCount').textContent = r.total;
   } catch (e) {}
 }
-$('#btnRec3').onclick = applyRecommended;
+if ($('#btnRec3')) $('#btnRec3').onclick = applyRecommended;
 if ($('#btnGrid')) $('#btnGrid').onclick = runGrid;
 if ($('#btnGridOff')) $('#btnGridOff').onclick = () => { S.grid = null; $('#gridInfo').textContent = ''; draw(); };
-/* 模型格网（旧图）：列/行/歪角/刀缝宽都由人给 */
+/* 模型格网：全部统一为逐线几何 */
 const gmRerun = debounce(() => { if (S.gm) runModelGrid(); }, 420);
 if ($('#btnGmRun')) $('#btnGmRun').onclick = () => runModelGrid();
 if ($('#btnGmAngle')) $('#btnGmAngle').onclick = gmAutoAngle;
-/* 模型格网是实验功能：默认收起来，勾一下才显示（记忆在 localStorage） */
 function applyGmShow(on) {
   const w = $('#gmWrap');
   if (w) w.hidden = !on;
-  if (!on) {                                  // 收起时两块都要清：自动找格子 + 模型格网
+  if (!on) {
     S.gm = null; S.gmDrag = null;
     S.grid = null; S.gridCells = false;
     if ($('#gmInfo')) $('#gmInfo').textContent = '';
@@ -4068,14 +4032,44 @@ function applyGmShow(on) {
   }
   if (typeof draw === 'function') draw();
 }
-/* 格网块现在挂在「量尺 → 刀缝判法」第三项后面：判法=grid 才出现，没有勾选框了 */
 function syncGmWrap() { applyGmShow(S.exmode === 'grid'); }
 try { syncGmWrap(); } catch (_) {}
 if ($('#btnGmSnap')) $('#btnGmSnap').onclick = () => runModelGrid({ snap: true });
-if ($('#btnSep')) $('#btnSep').onclick = () => runSep();
-if ($('#btnGmReset')) $('#btnGmReset').onclick = () => {
-  S.gmOff = { ox: 0, oy: 0, dx: [], dy: [] };
-  if (S.gm) runModelGrid(); else draw();
+/* 模板铺线（5×5 6刃 / 10×10 11刃 / 按列×行铺）：直接生成统一线集合再算，支持后续单线拖/转 */
+function gmSeedTemplate(cols, rows) {
+  if (!S.id || !S.rois.length) {
+    setStatus(T('先打开图并框出百格选区', 'Open an image and frame the grid first'));
+    return;
+  }
+  if ($('#gmCols')) $('#gmCols').value = cols;
+  if ($('#gmRows')) $('#gmRows').value = rows;
+  S.gmColsManual = true; S.gmRowsManual = true;
+  if (!S.gmLine) {
+    S.gmLine = true;
+    if ($('#chkLine')) $('#chkLine').checked = true;
+    try { syncLineGate(); } catch (_) {}
+  }
+  const bb = (S.rois[0] && S.rois[0].box) || (S.gm && S.gm.box);
+  const ang = +($('#gmAng') ? $('#gmAng').value : 0) || 0;
+  const L0 = gmLinesFromLattice({ box: bb, cols, rows, angle: ang, lines_all: null, bands: null });
+  if (L0) {
+    S.gmLines = L0;
+    S.gmLinesManual = true;
+    S.gmLinesSig = gmRoiSig();
+    S.gmLatticeTry = true;
+    gmLinesSpanAll();
+    updateGmLines();
+    setStatus(T(`已按 ${cols}×${rows} 铺线（到量尺页可逐根微调或点「自动对线」）`,
+                `Seeded ${cols}×${rows} lines (drag on the ruler tab or click Snap lines)`));
+    runModelGrid();
+  }
+}
+if ($('#btnTpl5')) $('#btnTpl5').onclick = () => gmSeedTemplate(5, 5);
+if ($('#btnTpl10')) $('#btnTpl10').onclick = () => gmSeedTemplate(10, 10);
+if ($('#btnTplCR')) $('#btnTplCR').onclick = () => {
+  const c = Math.max(2, Math.min(40, +($('#gmCols') ? $('#gmCols').value : 9) || 9));
+  const r = Math.max(2, Math.min(40, +($('#gmRows') ? $('#gmRows').value : 7) || 7));
+  gmSeedTemplate(c, r);
 };
 /* 刀宽：滑块和数字框双向同步（手拖不好对小数时直接填） */
 function syncGmK(v, rerun) {
@@ -4087,6 +4081,12 @@ function syncGmK(v, rerun) {
 }
 if ($('#gmK')) $('#gmK').oninput = (e) => syncGmK(e.target.value, true);
 if ($('#gmKn')) $('#gmKn').onchange = (e) => syncGmK(e.target.value, true);
+const _ang = +($('#gmAng') ? $('#gmAng').value : 0) || 0;
+if ($('#gmAng') && Math.abs(_ang - (+$('#gmAng').value || 0)) > 0.05) $('#gmAng').value = _ang;
+if (S.gmLine && S.gmLines) {
+  // 统一模式下改列/行时，只有用户自己点击「按列×行铺」才重铺等分线，避免误覆盖已认好的真缝；
+  // 但直接改歪角且未点模板时不变，或者提示点模板按钮。
+}
 const GM_MANUAL = { '#gmCols': 'gmColsManual', '#gmRows': 'gmRowsManual', '#gmAng': 'gmAngManual' };
 ['#gmCols', '#gmRows', '#gmAng'].forEach(s => {
   if ($(s)) $(s).onchange = () => {
@@ -4320,39 +4320,17 @@ function gmLinesFromLattice(opt) {
    逐线关着的时候点了也不动（格网判法自己认刀缝），所以直接禁用——
    能按却没用＝用户以为坏了。 */
 function syncLineGate() {
-  const on = !!S.gmLine;
-  ['#gmCols', '#gmRows'].forEach(sel => {
-    const el = $(sel);
-    if (!el) return;
-    el.disabled = !on;
-    el.title = on ? '' : T('只有勾上「逐线」才用得上：格网判法自己认刀缝，列/行不参与',
-                           'Only used in per-line mode — the seam-grid method finds the cuts itself');
-  });
+  const on = true;
+  S.gmLine = true;
   ['#btnLineAuto', '#btnLineSnap', '#btnLineAddX', '#btnLineDelX', '#btnLineAddY', '#btnLineDelY']
     .forEach(sel => { const el = $(sel); if (el) el.disabled = !on; });
   const ops = $('#lineOps');
   if (ops) ops.hidden = !on;
 }
-
-$('#chkLine').onchange = e => {
-  S.gmLine = e.target.checked;
+if ($('#chkLine')) $('#chkLine').onchange = e => {
+  S.gmLine = true;
+  e.target.checked = true;
   syncLineGate();
-  // 勾上就**先认线**（不再拿等分线顶上）：认线现在是 2~3 秒、且结果可复现，
-  // 认不出来时 runModelGrid 里的兜底会按格距铺一套等分线再对缝。
-  // 让“先勾后画”和“先画后勾”走同一条路，两种顺序结果就一致了。
-  S.gmLines = null;
-  S.gmLinesFromDetect = false;
-  S.gmLinesManual = false;
-  S.gmGridSig = S.rois.length ? gmRoiSig() : '';
-  S.gmLinesManual = false;
-  S.gmLinesSig = S.gmLines ? gmRoiSig() : '';
-  const ops = $('#lineOps');
-  if (ops) ops.hidden = !e.target.checked;
-  if (S.gmLine && S.exmode !== 'grid') { $('#selExmode').value = 'grid'; setExmode('grid'); }
-  setStatus(S.gmLine ? T('逐线模式：不填列/行，直接认刀缝；拖线＝挪，Shift+拖＝转这根线',
-                            'Per-line mode: no rows/cols — cuts are traced; drag = move, Shift+drag = rotate')
-                     : T('已回到按列/行铺格', 'Back to columns/rows'));
-  try { scheduleGm(60); } catch (_) {}
 };
 
 /* 逐线模式的「增删线」：不依赖认线准不准。
@@ -4372,7 +4350,7 @@ function ensureLines(cols, rows) {
   if (!bb) return false;
   const nc = cols || (S.gm && S.gm.cols) || 10;
   const nr = rows || (S.gm && S.gm.rows) || 10;
-  const ang = (S.gm && typeof S.gm.angle === 'number') ? S.gm.angle : (+$('#gmAng').value || 0);
+  const ang = (S.gm && typeof S.gm.angle === 'number') ? S.gm.angle : (+($('#gmAng') ? $('#gmAng').value : 0) || 0);
   const L = gmLinesFromLattice({ box: bb, cols: nc, rows: nr, angle: ang });
   if (!L) return false;
   S.gmLines = L; S.gmLinesManual = true; S.gmLinesSig = gmRoiSig();
@@ -4616,8 +4594,8 @@ S.showOverlay = prefGet('overlay', true);
 $('#chkOverlay').checked = S.showOverlay;
 try {
   const keep = localStorage.getItem('baige.exmode');
-  // 旧的 auto 被 auto_blk 取代；shape/local 已撤下，统一回落到新的第一顺位
-  setExmode((keep === 'width' || keep === 'auto_blk') ? keep : 'auto_blk');
+  // 旧的 auto 被 auto_blk 取代；shape/local 已撤下，支持 grid/width/auto_blk
+  setExmode((keep === 'width' || keep === 'auto_blk' || keep === 'grid') ? keep : 'auto_blk');
 } catch (_) { setExmode('auto_blk'); }
 try { updateKneeHint(); } catch (_) {}
 resizeCanvas();
