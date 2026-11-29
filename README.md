@@ -35,6 +35,8 @@ All three answer the same question: **how wide may exposed substrate be before i
 
 **By exposure distribution** — measure the thickness distribution of exposed substrate (1-3 / 4-6 / 7-10 / 11-16 / ≥17 px). Cuts are thin, flakes are thick; when structures ≤10 px dominate, the 75th percentile of that thin population + 2 is the starting threshold.
 
+![by exposure distribution](docs/img/ui-dist.jpg)
+
 **By standard cross-cut** — trace both families of cut lines, intersect them into quadrilateral cells, and measure cell by cell. The cut width is removed as a geometric band, so edge flaking stays inside the cell and counts as removal; only complete closed cells are counted, edge-clipped fragments are not. This is the rule for images where the full lattice is visible, and the only one that gives a per-cell answer.
 
 ![standard cross-cut](docs/img/ui-grid.jpg)
