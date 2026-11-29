@@ -637,17 +637,17 @@ def measure_marks(rgb, p0, p1, min_marks=3):
     # 两端各外扩 6 px 再采样：用户常把线停在刻度正上方，外扩才能让首末那条刻度完整进剖面
     ux = (p1[0] - p0[0]) / length0
     uy = (p1[1] - p0[1]) / length0
-    pad = 6.0
-    prof, length = sample_line(rgb, (p0[0] - ux * pad, p0[1] - uy * pad),
-                               (p1[0] + ux * pad, p1[1] + uy * pad))
+    gpad = 6.0
+    prof, length = sample_line(rgb, (p0[0] - ux * gpad, p0[1] - uy * gpad),
+                               (p1[0] + ux * gpad, p1[1] + uy * gpad))
     if prof is None or prof.size < 24 or length < 40:
         return None
     n = prof.size
     prof = prof.astype(np.float32)
     x = np.arange(n, dtype=np.float32)
     ks = int(max(9, min(99, (n // 25) | 1)))            # 背景窗：远宽于一条刻度
-    pad = ks // 2
-    ext = np.pad(prof, pad, mode="edge")
+    bgpad = ks // 2
+    ext = np.pad(prof, bgpad, mode="edge")
     win = np.lib.stride_tricks.sliding_window_view(ext, ks)
     bg = np.median(win, axis=1).astype(np.float32)       # 背景（刻度被中值抹掉）
     d = bg - prof                                        # 暗刻度 → 正
@@ -680,7 +680,7 @@ def measure_marks(rgb, p0, p1, min_marks=3):
     if len(full) < min_marks:
         return None
     px_per_sample = length / float(n - 1)
-    fc = np.array([b[0] for b in full], np.float32) * px_per_sample - pad
+    fc = np.array([b[0] for b in full], np.float32) * px_per_sample - gpad
     idx = np.arange(fc.size, dtype=np.float32)
     A = np.vstack([idx, np.ones_like(idx)]).T
     coef, *_ = np.linalg.lstsq(A, fc, rcond=None)
@@ -691,7 +691,7 @@ def measure_marks(rgb, p0, p1, min_marks=3):
     resid = float(np.sqrt(np.mean((fc - (A @ coef)) ** 2)))
     # 被切断的首末刻度也按「序号 = round((位置-偏移)/间距)」归位：
     # 跨度 = 间距 × 格数，不会因为少认半条刻度把比例尺算小
-    allc = np.array([b[0] for b in bands], np.float32) * px_per_sample - pad
+    allc = np.array([b[0] for b in bands], np.float32) * px_per_sample - gpad
     i0 = int(np.round((float(allc.min()) - off) / pitch))
     i1 = int(np.round((float(allc.max()) - off) / pitch))
     if i1 - i0 < 2:
