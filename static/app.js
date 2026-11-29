@@ -1830,6 +1830,12 @@ function payload() {
     want_suggest: (S.exmode === 'width'),    // 按块数回落时 k 由判法定，别让服务器再猜一遍
     auto_suggest: (S.exmode === 'width' && !S.widthTouched && !S.suggRetry && S.line <= 1),
     want_tol_sens: !!S.detail,               // 仅开「诊断明细」才额外算 0.75/1.25× 容差敏感性，平时省 2 遍形态学
+    // 标定过就带上「原图尺度」：导出图按自己的栅格换算，报告里也写 1 cm = N px
+    // mm_per_px 是「分析图口径」：k 也在这套栅格上，所以服务端直接乘就行；
+    // mm_per_px_full 只留给老的整图换算（ROI 原生裁剪时图宽比值不等于缩放，别用它）
+    ...(S.calib ? { mm_per_px: 1 / S.calib.px_per_mm,
+                    bar_px_per_mm_full: S.calib.px_per_mm_full || S.calib.px_per_mm,
+                    mm_per_px_full: 1 / (S.calib.px_per_mm_full || S.calib.px_per_mm) } : {}),
   };
 }
 
@@ -2741,8 +2747,9 @@ function drawCalib3() {
       ctx.beginPath(); ctx.moveTo(A1.x, A1.y); ctx.lineTo(B1.x, B1.y); ctx.lineTo(C1.x, C1.y); ctx.stroke();
     }
     const a = toScreen(foot.x, foot.y), b = toScreen(tip.x, tip.y);
-    const txt = S.calib
-      ? T('1 cm = ' + fmt(S.calib.px_per_cm, 1) + ' px', '1 cm = ' + fmt(S.calib.px_per_cm, 1) + ' px')
+    const _u = calibUnitText(), _v = calibPxPerUnit();
+    const txt = (S.calib && _v != null)
+      ? `1 ${_u} = ` + fmt(_v, _v >= 100 ? 1 : 2) + ' px'
       : fmt(g.dist, 1) + ' px';
     ctx.font = '600 12px ui-monospace,Menlo,Consolas,monospace';
     const w = ctx.measureText(txt).width + 10;
@@ -2857,17 +2864,29 @@ function areaTxt(px2) {
   return `${fmt(px2 * m * m, 2)} mm²（${fmt(px2, 0)} px²）`;
 }
 
+/* 当前单位下的「1 单位 = N px」：标定只存 px/mm，单位只是换个说法 */
+function calibUnitText() {
+  const u = (($('#calibUnit') || {}).value === 'mm') ? 'mm' : 'cm';
+  return u;
+}
+function calibPxPerUnit() {
+  const g = S.calibGeo, mm = calibLenMm();
+  if (S.calib) {
+    const v = (calibUnitText() === 'mm') ? S.calib.px_per_mm : S.calib.px_per_cm;
+    return isFinite(v) ? v : (isFinite(S.calib.px_per_mm) ? S.calib.px_per_mm * (calibUnitText() === 'mm' ? 1 : 10) : null);
+  }
+  if (g && g.dist > 0 && mm > 0) return g.dist / mm * (calibUnitText() === 'mm' ? 1 : 10);
+  return null;
+}
+
 function renderCalib() {
   const out = $('#rulerMsg');
   if (!out) return;
-  const g = S.calibGeo, mm = calibLenMm();
-  // 面板只留一行：1 cm = N px（原理说明放右侧小字，别堆在框里）
-  let pxCm = null;
-  if (S.calib) pxCm = S.calib.px_per_cm;
-  else if (g && g.dist > 0 && mm > 0) pxCm = g.dist / mm * 10;
+  // 面板只留一行：1 cm = N px / 1 mm = N px（跟着单位下拉走，别写死 cm）
+  const v = calibPxPerUnit(), u = calibUnitText();
+  const txt = `1 ${u} = ${v == null ? '—' : fmt(v, v >= 100 ? 1 : 2)} px`;
   out.innerHTML = (S.calib ? '<b style="color:#2563eb">' : '<span class="muted">')
-    + T(`1 cm = ${pxCm == null ? '—' : fmt(pxCm, 1)} px`, `1 cm = ${pxCm == null ? '—' : fmt(pxCm, 1)} px`)
-    + (S.calib ? '</b>' : '</span>');
+    + T(txt, txt) + (S.calib ? '</b>' : '</span>');
   draw();
 }
 
@@ -2888,7 +2907,9 @@ function confirmCalib() {
               px_per_mm_full: (g.dist_full || g.dist) / mm, by: 'snap4' };
   if (btn) { btn.classList.add('ok'); btn.textContent = T('确定', 'Confirm'); }   // 只变绿，不打勾
   renderCalib();
-  setStatus(T(`标定：1 cm = ${fmt(S.calib.px_per_cm, 1)} px`, `Calibrated: 1 cm = ${fmt(S.calib.px_per_cm, 1)} px`));
+  const _u = calibUnitText(), _v = calibPxPerUnit();
+  const _msg = `1 ${_u} = ${fmt(_v, _v >= 100 ? 1 : 2)} px`;
+  setStatus(T('标定：' + _msg, 'Calibrated: ' + _msg));
 }
 
 async function measureRuler(a, b, keepPoints) {
@@ -3279,10 +3300,7 @@ $('#btnReport').onclick = () => download('api/export/report',
   // 但报告必须照界面上的判法出数，否则标准百格的报告会和屏幕上的数不一样
   { mode: S.exmode });
 $('#btnPng').onclick = () => download('api/export/png',
-  (S.name || T('结果', 'result')).replace(/\.[^.]+$/, '') + T('_标注.png', '_annotated.png'),
-  // 传原图尺度：服务端按自己的分析图比例换算，换分析分辨率也不会错；顺带把尺寸写成 mm
-  S.calib ? { bar_px_per_mm_full: S.calib.px_per_mm_full || S.calib.px_per_mm,
-              mm_per_px_full: 1 / (S.calib.px_per_mm_full || S.calib.px_per_mm) } : {});
+  (S.name || T('结果', 'result')).replace(/\.[^.]+$/, '') + T('_标注.png', '_annotated.png'));
 
 /* ---- 结果栏高度：拖顶部把手上下调（往上 = 变高），双击复原 ----
    上下都留位置：最少 120px，上面固定留 110px 给参数区，拉不出视野。 */
@@ -3780,7 +3798,8 @@ async function saveRecord() {
       samples: S.samples.map(s => ({ rgb: s.rgb, role: s.role, manual: !!s.manual })),
       tol: S.tol, purity: S.purity, line_px: S.line, mode: srvMode(),
       calib: S.calib ? { px_per_mm: S.calib.px_per_mm, px_per_mm_full: S.calib.px_per_mm_full,
-                         mm: S.calib.mm } : null,
+                         mm: S.calib.mm, span: S.calib.span,
+                         unit: calibUnitText(), len: parseFloat(($('#calibLen') || {}).value) || null } : null,
       pct: (R && R.exN > 0) ? R.pct : null,
       astm: (R && R.exN > 0) ? R.astm : '',
       iso: (R && R.exN > 0) ? R.iso : '',
@@ -3862,7 +3881,15 @@ async function openRecord(rid) {
     S.roiNative = !!rec.roi_native;          // 记录里存了分析口径，重开必须一致（这里只同步状态，别再触发一次计算）
     $('#chkRoiNative').checked = S.roiNative;
     // 记录里存过标定 → 尺寸继续按 mm 显示（px 只是内部量）；没存过就退回 px
-    S.calib = (rec.calib && rec.calib.px_per_mm > 0) ? { ...rec.calib, by: 'record' } : null;
+    // 记录里只有 px_per_mm / px_per_mm_full / mm（还有 unit+len）：这里补齐派生字段，
+    // 否则 renderCalib 拿不到 px_per_cm 会显示成蓝色的「1 cm = — px」
+    const rc = rec.calib;
+    const ppm = rc && (rc.px_per_mm > 0 ? rc.px_per_mm : (rc.px_per_cm > 0 ? rc.px_per_cm / 10 : 0));
+    S.calib = ppm ? { px_per_mm: ppm, px_per_cm: ppm * 10,
+                      px_per_mm_full: rc.px_per_mm_full || ppm, mm: rc.mm || null,
+                      span: rc.span || null, by: 'record' } : null;
+    if (rc && rc.unit && $('#calibUnit')) $('#calibUnit').value = rc.unit;
+    if (rc && rc.len > 0 && $('#calibLen')) $('#calibLen').value = fmt(rc.len, 1);
     renderCalib();
     S.autoTol = false; S.detail = false;
     S.overlayUrl = null; S.overlayImg = null; S.contourUrl = null; S.contourImg = null;
@@ -4529,8 +4556,9 @@ if ($('#calibLen')) {
   });
 }
 if ($('#calibUnit')) {
+  // 改单位只改显示口径（px/mm 不变），别 unconfirmCalib，否则等于把标定丢了
   ['input', 'change'].forEach(ev =>
-    $('#calibUnit').addEventListener(ev, () => { unconfirmCalib(); renderCalib(); }));
+    $('#calibUnit').addEventListener(ev, () => renderCalib()));
 }
 if ($('#calibOk')) $('#calibOk').onclick = confirmCalib;
 renderCalib();                      // 打开就是 1 cm = — px

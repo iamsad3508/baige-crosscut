@@ -2975,6 +2975,7 @@ class ExportReq(AnalyzeReq):
     bar_px_per_mm_full: float | None = None
     # 标定：原图上 1 px 等于多少 mm。给了就把信息条里的尺寸也换成 mm
     mm_per_px_full: float | None = None
+    mm_per_px: float | None = None      # 分析图（wire）口径的 mm/px：k 与标定都在这套栅格上，别按图宽反推
 
 
 def _csv_bytes(sess, req):
@@ -3147,10 +3148,11 @@ def _annotated_png(sess, req, bar=True):
     sw = max(9, int(fs * 0.52))
     pre = "k=%d(%s)  tol=%.1f  purity=%.2f" % (int(req.line_px), req.mode, req.tol, req.purity)
     # 标定过就不让用户去猜 px：刀宽再用 mm 说一遍（px 留作内部量）
-    if req.mm_per_px_full and req.mm_per_px_full > 0:
-        _mm_wire = float(req.mm_per_px_full) * (sess.full_img().size[0] / float(work6["size"][0]))
-        pre = "cut %.2f mm (k=%d px)  tol=%.1f  purity=%.2f" % (
-            float(req.line_px) * _mm_wire, int(req.line_px), req.tol, req.purity)
+    _mm_wire = _mm_per_wire_px(req, sess, work6["size"][0])
+    if _mm_wire and _mm_wire > 0:
+        pre = "cut %.2f mm (k=%d px)  tol=%.1f  purity=%.2f  scale 1 cm = %.1f px" % (
+            float(req.line_px) * _mm_wire, int(req.line_px), req.tol, req.purity,
+            10.0 / _mm_wire)
     if any(smp.get("manual") for smp in samples[:4]):
         pre += "   * manual"
     wpre = dr.textlength(pre, font=f2)
@@ -3166,24 +3168,9 @@ def _annotated_png(sess, req, bar=True):
         _bw = int(max(dr.textbbox((0, 0), txt, font=font)[2] + 12, w2 + 12))
     except Exception:
         _bw = int(max(12 + fs * 0.62 * len(txt), w2 + 12))
-    # ---- 比例尺（标定过才有）：画在信息条最上面 ----
-    scale_bar = None
-    _ppm = None
-    if req.bar_px_per_mm_full and req.bar_px_per_mm_full > 0.2:
-        # 原图尺度 → 当前导出图尺度（导出图就是分析图那套栅格，所以别直接用原图 px 画）
-        _ppm = float(req.bar_px_per_mm_full) * (work6["size"][0] / float(sess.full_img().size[0]))
-    elif req.bar_px_per_mm and req.bar_px_per_mm > 0.2:
-        _ppm = float(req.bar_px_per_mm)
-    if bar and _ppm:
-        ppm = _ppm
-        target = W * 0.22                       # 目标长度约占图宽 22%
-        cand = [1, 2, 5, 10, 20, 30, 50, 100, 200]   # mm
-        mm_len = min(cand, key=lambda m: abs(m * ppm - target))
-        px_len = mm_len * ppm
-        if 0.04 * W <= px_len <= 0.45 * W:
-            scale_bar = (int(round(px_len)), mm_len)
-    _bar_h = int(fs * 1.35) if scale_bar else 0
-    _bh = int(fs * 1.45 + fs * 1.15) + _bar_h      # 比例尺在最下面一行
+    # 不再画长度比例尺条：样品照片里本来就带钢尺，横线没有额外信息量；
+    # 标定信息改成参数行里的「scale 1 cm = N px」，一行读完。
+    _bh = int(fs * 1.45 + fs * 1.15)
     banner = (0, 0, _bw, _bh) if bar else None
     for (lx, ly, lw, lh, tx) in cc.place_labels(boxes, texts, (0, 0, W, H),
                                                 char_w=fs * 0.62, line_h=int(fs * 1.55),
@@ -3199,18 +3186,6 @@ def _annotated_png(sess, req, bar=True):
         dr.rectangle([0, 0, _bw, _bh], fill=(0, 0, 0))
         dr.text((6, 4), txt, fill=(255, 255, 255), font=font)
         yy = int(fs * 1.5)
-        if scale_bar:
-            bl, bmm = scale_bar
-            by = _bh - int(_bar_h * 0.42)          # 最下面一行
-            tick = max(2, int(fs * 0.26))
-            lw1 = max(1, int(round(fs / 26.0)))    # 线细一点
-            dr.line([(6, by), (6 + bl, by)], fill=(235, 238, 243), width=lw1)
-            dr.line([(6, by - tick), (6, by + tick)], fill=(235, 238, 243), width=lw1)
-            dr.line([(6 + bl, by - tick), (6 + bl, by + tick)], fill=(235, 238, 243), width=lw1)
-            mid = 6 + bl // 2
-            dr.line([(mid, by - int(tick * 0.6)), (mid, by)], fill=(170, 176, 186), width=lw1)
-            lab = ("%g cm" % (bmm / 10.0)) if bmm >= 10 else ("%g mm" % bmm)
-            dr.text((6 + bl + 10, by - int(fs * 0.42)), lab, fill=(235, 238, 243), font=f2)
         xx = 6
         dr.text((xx, yy), pre, fill=(200, 205, 212), font=f2)
         xx += int(wpre) + int(fs * 0.9)
@@ -3219,6 +3194,25 @@ def _annotated_png(sess, req, bar=True):
             dr.text((xx + sw + 5, yy), t2, fill=(225, 225, 230), font=f2)
             xx += sw + 5 + w2s + int(fs * 0.7)
     return _png(out)
+
+
+def _mm_per_wire_px(req, sess, work_w):
+    """分析图口径的 mm/px。优先用前端直接给的 mm_per_px；只给原图尺度时，
+    仅当 work 就是整图（没有 ROI 原生裁剪）才能按图宽换算，否则返回 None——
+    宁可不写 mm，也不写一个错的数。"""
+    v = getattr(req, "mm_per_px", None)
+    if v and v > 0:
+        return float(v)
+    v = getattr(req, "mm_per_px_full", None)
+    if v and v > 0:
+        fw = float(sess.full_img().size[0])
+        ww = float(work_w)
+        if ww <= 0:
+            return None
+        if abs(fw / ww - 1.0) < 1e-6:
+            return float(v)
+        return float(v) * (fw / ww)
+    return None
 
 
 def _hole_stats(mask):
@@ -3348,6 +3342,7 @@ def _overlay_png(sess, req, max_w=1500, quality=92):
 def _report_data(sess, req):
     """报告的全部数据（HTML 与 PDF 两个渲染器共用，避免算两遍）。"""
     work, view = _view_for(sess, req)
+    _mm_rep = _mm_per_wire_px(req, sess, work["size"][0])   # 分析图口径 mm/px（k 同栅格）
     samples = [s.model_dump() for s in req.samples]
     roles = _roles(samples)
     rois = [r.model_dump() for r in req.rois]
@@ -3441,9 +3436,8 @@ def _report_data(sess, req):
                   "k": grid_info.get("k_used")} if grid_info else None),
         "k": int(req.line_px),
         # 标定过的记录/图：刀缝宽度用 mm 说（px 只是内部量）
-        "k_mm": (("%.2f mm" % (float(req.line_px) * float(req.mm_per_px_full)
-                               * (sess.full_img().size[0] / float(work["size"][0]))))
-                 if getattr(req, "mm_per_px_full", None) else None),
+        "px_per_cm": (10.0 / _mm_rep) if _mm_rep else None,
+        "k_mm": (("%.2f mm" % (float(req.line_px) * _mm_rep)) if _mm_rep else None),
         "tol": float(req.tol), "purity": float(req.purity),
         "algo": ALGO_VERSION, "app": APP_VERSION,
         "ok": ok, "why": why,
@@ -3562,6 +3556,9 @@ def _report_html(D):
              D["grid"].get("cols"), D["grid"].get("rows"))) if D.get("grid") else ""),
         "<div class=\"kv\"><b>%s</b>%.1f</div>" % (L("颜色容差", "Colour tolerance"), D["tol"]),
         "<div class=\"kv\"><b>%s</b>%.2f</div>" % (L("露底纯度", "Bare purity"), D["purity"]),
+        (("<div class=\"kv\"><b>%s</b>1 cm = %.1f px（1 mm = %.2f px）</div>"
+          % (L("标尺标定", "Scale"), D["px_per_cm"], D["px_per_cm"] / 10.0))
+         if D.get("px_per_cm") else ""),
         "<div class=\"kv\"><b>%s</b>v%s</div>" % (L("算法版本", "Algorithm"), D["algo"]),
         "</div>",
         "<div class=\"figs\">",
@@ -3653,7 +3650,9 @@ def _report_pdf(D):
              (L("刀缝宽度", "Cut width"), D.get("k_mm") or ("%d px" % D["k"])),
              (L("颜色容差", "Colour tolerance"), "%.1f" % D["tol"]),
              (L("露底纯度", "Bare purity"), "%.2f" % D["purity"]),
+             ((L("标尺标定", "Scale"), "1 cm = %.1f px" % D["px_per_cm"]) if D.get("px_per_cm") else None),
              (L("算法版本", "Algorithm"), "v%s" % D["algo"])]
+    cells = [c for c in cells if c]      # 条件项（如未标定时的「标尺标定」）直接不占格子
     cw = W / 4.0
     y0 = pdf.get_y()
     pdf.set_text_color(*mut)
@@ -3666,7 +3665,7 @@ def _report_pdf(D):
     for i, (_k, v) in enumerate(cells):
         pdf.set_xy(pdf.l_margin + (i % 4) * cw, y0 + (i // 4) * 9.6 + 3.6)
         pdf.cell(cw - 2, 4, str(v))
-    pdf.set_y(y0 + 21)
+    pdf.set_y(y0 + ((len(cells) + 3) // 4) * 9.6 + 2)   # 行数跟着条目走，别写死 2 行
 
     # —— A/B 两张图并排
     iw = (W - 6) / 2.0
