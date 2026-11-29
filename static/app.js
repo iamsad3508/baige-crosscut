@@ -3868,7 +3868,10 @@ async function openRecord(rid) {
       else upSet(40, T(`载入图像 ${mb(got)}…`, `Loading image ${mb(got)}…`));
     }, sig);
     S.rois = (rec.rois || []).map(x => ({ box: (x.box || [0, 0, 1, 1]).slice(), ang: x.ang || 0 }));
-    S.samples = (rec.samples || []).map(s => ({ rgb: (s.rgb || [128, 128, 128]).slice(), role: s.role || 'coat' }));
+    // manual 也要还原：只回 rgb 不回标记，重开就看不到「手动」了（等于白改）
+    S.samples = (rec.samples || []).map(s => ({ rgb: (s.rgb || [128, 128, 128]).slice(),
+                                                role: s.role || 'coat', manual: !!s.manual }));
+    if (S.samples.some(s => s.manual)) S.samplesManual = true;   // 手改过就别让自动吸色顶掉
     S.sel = -1; S.selSample = -1;
     S.tol = rec.tol != null ? rec.tol : 25;
     S.purity = rec.purity != null ? rec.purity : 0.5;
