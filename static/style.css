@@ -56,7 +56,7 @@ main{display:flex;height:calc(100% - 52px);min-height:0}
   radial-gradient(circle at 1px 1px,#2a2e36 1px,transparent 0) 0 0/22px 22px,var(--stage);overflow:hidden}
 #cv{position:absolute;left:0;top:0;display:block;cursor:crosshair;touch-action:none}
 .dropzone{position:absolute;inset:24px;border:2px dashed #49505e;border-radius:14px;display:flex;
-  align-items:center;justify-content:center;color:#8b93a3;font-size:14px;pointer-events:none;text-align:center;padding:20px}
+  flex-direction:column;align-items:center;justify-content:center;color:#8b93a3;font-size:14px;pointer-events:none;text-align:center;padding:20px}
 .dropzone.hide{display:none}
 .dropzone.hover{border-color:var(--accent);color:#c9d6f5;background:rgba(37,99,235,.08)}
 .hintbox{position:absolute;left:12px;bottom:12px;background:rgba(15,17,21,.82);color:#c8d0dd;

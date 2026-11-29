@@ -3235,6 +3235,59 @@ def _report_data(sess, req):
                                   _msig(rois_v), view.key)
     rows, tot, pct = _stats(labels, masks, roles, k_view, req.mode, False, px_out,
                             req.loc_tile, req.loc_factor)
+
+    # 「按标准百格」导出报告：必须用同一套几何口径重算，否则报告上的数和界面上
+    # （画布标签/结果卡/选区列表同源的 S.gm.total）对不上——判法不同、分母不同。
+    grid_info = None
+    if req.mode == "grid":
+        union_g = np.zeros(shape2, bool)
+        for m in masks:
+            union_g |= m
+        ys_i, xs_i = np.where(union_g)
+        if xs_i.size:
+            gx0, gx1 = int(xs_i.min()), int(xs_i.max()) + 1
+            gy0, gy1 = int(ys_i.min()), int(ys_i.max()) + 1
+            _gray = np.asarray(work["rgb"]).astype(np.float32)
+            if _gray.ndim == 3:
+                _gray = _gray.mean(2)
+            _sub = np.ascontiguousarray(_gray[gy0:gy1, gx0:gx1]).clip(0, 255).astype(np.uint8)
+            _det = lf.detect_lines_v2(_sub.astype(np.float32), (0, 0, _sub.shape[1], _sub.shape[0]))
+            if _det.get("ok"):
+                def _mv(lst):
+                    out = []
+                    for Ln in lst or []:
+                        p0, p1 = Ln["p0"], Ln["p1"]
+                        q0 = [p0[0] + gx0, p0[1] + gy0]
+                        q1 = [p1[0] + gx0, p1[1] + gy0]
+                        a = math.degrees(math.atan2(q1[1] - q0[1], q1[0] - q0[0]))
+                        r_ = math.radians(a)
+                        out.append({"ang": a, "rho": -q0[0] * math.sin(r_) + q0[1] * math.cos(r_),
+                                    "p0": q0, "p1": q1})
+                    return out
+                _lines = {"a": _mv(_det.get("a")), "b": _mv(_det.get("b"))}
+                _G = _line_model(view, labels, roles, union_g, _lines, k_view, allow_flip=True)
+                if _G.get("ok"):
+                    grid_info = _G
+                    pct = _G["total"]["pct"]
+                    _coat = np.zeros(shape2, bool)
+                    _sb = np.zeros(shape2, bool)
+                    for _j, _r in enumerate(roles):
+                        if _r == cc.ROLE_COAT:
+                            _coat |= (labels == _j)
+                        elif _r == cc.ROLE_SUB:
+                            _sb |= (labels == _j)
+                    _cpx = int((_coat & union_g).sum())
+                    _spx = int((_sb & union_g).sum())
+                    _ncell = len(_G.get("cells") or [])
+                    rows = [{"area": _G["total"]["area"], "coat_px": _cpx, "sub_raw": _spx,
+                             "sub_open": max(0.0, _G["total"]["area"] - _G["total"]["kept"]),
+                             "unassigned": int((labels == -1)[union_g].sum()),
+                             "pct_raw": 100.0 * _spx / max(1, _cpx + _spx),
+                             "pct": pct, "n_cells": _ncell}]
+                    tot = {"coat_px": _cpx, "sub_raw": _spx, "sub_open": 0,
+                           "area": _G["total"]["area"], "unassigned": rows[0]["unassigned"],
+                           "n_line": 0, "line_area": 0, "trans": 0, "thist": None,
+                           "loc_med": None, "loc_alt_open": 0}
     img_a = _plain_png(sess, req)
     img_b, blk = _overlay_png(sess, req)
     ok, why = _credibility(tot)
@@ -3252,8 +3305,15 @@ def _report_data(sess, req):
         "name": name, "rid": time.strftime("%Y%m%d-%H%M"),
         "now": time.strftime("%Y-%m-%d %H:%M"),
         "size": (sess.size[0], sess.size[1]), "ana": (int(shape2[1]), int(shape2[0])),
-        "mode": {"auto_blk": L("按块数回落", "by block count"),
-                 "width": L("按露底分布", "by bare area")}.get(req.mode, req.mode),
+        "mode": ({"auto_blk": L("按块数回落", "by block count"),
+                  "width": L("按露底分布", "by bare area"),
+                  "grid": L("按标准百格", "by standard cross-cut")}.get(req.mode, req.mode)
+                 if (req.mode != "grid" or grid_info)
+                 else L("按标准百格（未认出线，按像素口径）",
+                        "standard cross-cut (lines not found — pixel basis)")),
+        "grid": ({"cells": len(grid_info.get("cells") or []),
+                  "cols": grid_info.get("cols"), "rows": grid_info.get("rows"),
+                  "k": grid_info.get("k_used")} if grid_info else None),
         "k": int(req.line_px), "tol": float(req.tol), "purity": float(req.purity),
         "algo": ALGO_VERSION, "app": APP_VERSION,
         "ok": ok, "why": why,
@@ -3263,7 +3323,7 @@ def _report_data(sess, req):
                   "iso": _iso_class(st["pct"]), "area": st["area"],
                   "coat": st["coat_px"], "sub": st["sub_raw"],
                   "unassigned": st["unassigned"], "raw": st["pct_raw"],
-                  "blocks": (struct[i - 1]["n"] if i - 1 < len(struct) else 0)}
+                  "blocks": st.get("n_cells", struct[i - 1]["n"] if i - 1 < len(struct) else 0)}
                  for i, st in enumerate(rows, 1)],
         "tot": {"pct": pct, "astm": cc.astm_class(pct), "iso": _iso_class(pct),
                 "area": tot["area"], "coat": tot["coat_px"], "sub": tot["sub_raw"],
@@ -3360,8 +3420,11 @@ def _report_html(D):
         "<div class=\"kv\"><b>%s</b>%s</div>" % (L("报告时间", "Report time"), D["now"]),
         "<div class=\"kv\"><b>%s</b>%d×%d → %d×%d</div>"
         % (L("图片 / 分析尺寸", "Image / analysis size"), D["size"][0], D["size"][1], D["ana"][0], D["ana"][1]),
-        "<div class=\"kv\"><b>%s</b>%s</div>" % (L("判法", "k method"), esc(D["mode"])),
+        "<div class=\"kv\"><b>%s</b>%s</div>" % (L("判法", "Groove rule"), esc(D["mode"])),
         "<div class=\"kv\"><b>%s</b>%d px</div>" % (L("刀缝宽度 k", "Cut width k"), D["k"]),
+        (("<div class=\"kv\"><b>%s</b>%s (%s×%s)</div>"
+          % (L("有效完整格", "Complete cells"), D["grid"]["cells"],
+             D["grid"].get("cols"), D["grid"].get("rows"))) if D.get("grid") else ""),
         "<div class=\"kv\"><b>%s</b>%.1f</div>" % (L("颜色容差", "Colour tolerance"), D["tol"]),
         "<div class=\"kv\"><b>%s</b>%.2f</div>" % (L("露底纯度", "Bare purity"), D["purity"]),
         "<div class=\"kv\"><b>%s</b>v%s</div>" % (L("算法版本", "Algorithm"), D["algo"]),
@@ -3384,7 +3447,8 @@ def _report_html(D):
         "<table><thead><tr><th>%s</th><th>%s</th><th>ASTM</th><th>ISO</th><th>%s</th><th>%s</th>"
         "<th>%s</th><th>%s</th><th>%s</th><th>%s</th></tr></thead><tbody>"
         % (L("选区", "Region"), L("脱落率（已剔除刀缝）", "Removal % (grooves excluded)"),
-           L("块数", "Blocks"), L("选区面积 px", "Region area px"), L("漆膜 px", "Coating px"),
+           (L("有效格", "Cells") if D.get("grid") else L("块数", "Blocks")),
+           L("选区面积 px", "Region area px"), L("漆膜 px", "Coating px"),
            L("基材 px", "Substrate px"), L("未分类 px", "Unclassified px"),
            L("原始脱落率", "Removal % (raw)")),
         "".join(trs), "</tbody></table>",
@@ -3449,7 +3513,8 @@ def _report_pdf(D):
              (L("报告时间", "Report time"), D["now"]),
              (L("图片 / 分析尺寸", "Image / analysis"), "%d×%d → %d×%d"
               % (D["size"][0], D["size"][1], D["ana"][0], D["ana"][1])),
-             (L("判法", "k method"), D["mode"]),
+             (L("判法", "Groove rule"),
+              ((D["mode"] + L("（%s 格）", " (%s cells)")) % D["grid"]["cells"]) if D.get("grid") else D["mode"]),
              (L("刀缝宽度 k", "Cut width k"), "%d px" % D["k"]),
              (L("颜色容差", "Colour tolerance"), "%.1f" % D["tol"]),
              (L("露底纯度", "Bare purity"), "%.2f" % D["purity"]),
@@ -3526,7 +3591,8 @@ def _report_pdf(D):
     rows.append([L("合计", "Total"), "%.2f%%" % D["tot"]["pct"], D["tot"]["astm"], D["tot"]["iso"],
                  sum(r["blocks"] for r in D["rows"]), D["tot"]["area"], D["tot"]["coat"], D["tot"]["sub"],
                  D["tot"]["unassigned"], "%.2f%%" % D["tot"]["raw"]])
-    table([L("选区", "Region"), L("脱落率", "Removal"), "ASTM", "ISO", L("块数", "Blocks"),
+    table([L("选区", "Region"), L("脱落率", "Removal"), "ASTM", "ISO",
+           (L("有效格", "Cells") if D.get("grid") else L("块数", "Blocks")),
            L("面积 px", "Area px"), L("漆膜 px", "Coat px"), L("基材 px", "Sub px"),
            L("未分类 px", "Uncl. px"), L("原始脱落率", "Raw %")],
           rows, [15, 21, 12, 12, 13, 25, 25, 25, 19, 19],

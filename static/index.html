@@ -4,11 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>百格分析 — ASTM D3359 / ISO 2409</title>
-<link rel="stylesheet" href="style.css?v=321">
+<link rel="stylesheet" href="style.css?v=325">
 </head>
 <body>
 <div class="topbar">
-  <div class="brand"><span data-i18n="brand.name">百格分析</span><small>ASTM D3359 · ISO 2409</small><small id="verTag" title="页面版本：跟服务端不一致说明浏览器用了缓存" style="margin-left:6px;opacity:.7">v3.0</small></div>
+  <div class="brand"><span data-i18n="brand.name">百格分析</span><small>ASTM D3359 · ISO 2409</small><small id="verTag" data-i18n-tip="ver.tip" title="页面版本：跟服务端不一致说明浏览器用了缓存" style="margin-left:6px;opacity:.7">v3.0</small></div>
   <button id="btnOpen" data-i18n="btn.open">打开图片</button>
   <input id="fileInput" type="file" accept="image/*,.dng,.DNG,.raw,.cr2,.nef,.arw" hidden>
   <button id="btnCalc" class="primary" data-i18n="btn.calc">▶ 计算</button>
@@ -64,7 +64,7 @@
         </div>
       </div>
       <div class="dropzone" id="drop"><span data-i18n="drop.text">拖一张测试照片到这里，或点左上「打开图片」</span><br>
-        <span style="font-size:12px;opacity:.7" data-i18n="drop.hint">建议垂直拍摄、光照均匀；刀缝越清晰，量化越准</span></div>
+        <span style="display:block;margin-top:8px;font-size:12px;opacity:.7" data-i18n="drop.hint">建议垂直拍摄、光照均匀；刀缝越清晰，量化越准</span></div>
       <div class="hintbox" id="hint"></div>
     </div>
   </section>
@@ -91,12 +91,12 @@
       </div>
 
       <div class="sect" style="display:none" aria-hidden="true">
-        <h4>分析分辨率</h4>
+        <h4 data-i18n="resol.h">分析分辨率</h4>
         <div class="row tight">
           <select id="selRes">
-            <option value="full" selected>全画质（原图像素，上限 6 MP）</option>
-            <option value="1800">1800 px（标准，快）</option>
-            <option value="1500">1500 px（最快）</option>
+            <option value="full" selected data-i18n="resol.full">全画质（原图像素，上限 6 MP）</option>
+            <option value="1800" data-i18n="resol.1800">1800 px（标准，快）</option>
+            <option value="1500" data-i18n="resol.1500">1500 px（最快）</option>
           </select>
         </div>
       </div>
@@ -133,7 +133,7 @@
       </div>
 
       <div class="sect">
-        <h4 data-i18n="pur.h" title="控制漆膜/基材混色过渡带的剔除宽度：0.50 不剔除，0.75 剔除混色带">露底纯度</h4>
+        <h4 data-i18n="pur.h" data-i18n-tip="pur.h.tip" title="控制漆膜/基材混色过渡带的剔除宽度：0.50 不剔除，0.75 剔除混色带">露底纯度</h4>
         <div class="row">
           <input type="range" id="rngPurity" min="0.5" max="0.99" step="0.01" value="0.5">
           <input type="number" id="numPurity" min="0.5" max="0.99" step="0.01" value="0.5">
@@ -160,8 +160,8 @@
           <span class="muted" style="font-size:11px" data-i18n="ruler.hint_short">在图上横跨刀缝拖一段</span>
         </div>
         <div class="row tight" style="margin-bottom:6px;display:none" aria-hidden="true">
-          <button id="rZoom">放大到 100%</button>
-          <button id="rFit" class="ghost">适应窗口</button>
+          <button id="rZoom" data-i18n="rz.zoom">放大到 100%</button>
+          <button id="rFit" class="ghost" data-i18n="rz.fit">适应窗口</button>
         </div>
         <div class="tips" id="rulerMsg" style="margin-top:4px" data-i18n="ruler.msg">垂直于刀缝拖一小段（≥30px）。</div>
         <div class="row" style="margin-top:6px">
@@ -221,7 +221,7 @@
     </div>
 
     <div class="resultbox" id="resultBox">
-      <div class="rgrip" id="resGrip" title="上下拖动调整结果栏高度（双击复原）"></div>
+      <div class="rgrip" id="resGrip" data-i18n-tip="res.grip.tip" title="上下拖动调整结果栏高度（双击复原）"></div>
       <div class="head"><span data-i18n="res.h">结果</span>
         <span class="spacer"></span>
         <button class="mini" id="btnSave" data-i18n="res.save" data-i18n-tip="res.save.tip" title="把这张图和当前参数存进「记录」，服务器不会自动删除">保存到记录</button>
@@ -241,8 +241,8 @@
     </div>
   </aside>
 </main>
-<script src="i18n.js?v=324"></script>
-<script src="app.js?v=324"></script>
+<script src="i18n.js?v=325"></script>
+<script src="app.js?v=325"></script>
 <!-- 后台在算什么：左下角常驻，带秒数（用户看不到这个就会以为挂掉了）。
      放在提示条上方 52px，别压 #hint（bottom:12px 高 31px）。 -->
 <style>

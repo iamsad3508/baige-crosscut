@@ -112,14 +112,23 @@
     'file.rotated': '旋转 {0}°',
     'status.autoBlocks': '已自动更新：{0} 块（点块可排除）',
     'src.link': '源码 · AGPL-3.0',
-    'lang.label': '语言'
+    'lang.label': '语言',
+    'ver.tip': '页面版本：跟服务端不一致说明浏览器用了缓存',
+    'resol.h': '分析分辨率',
+    'resol.full': '全画质（原图像素，上限 6 MP）',
+    'resol.1800': '1800 px（标准，快）',
+    'resol.1500': '1500 px（最快）',
+    'pur.h.tip': '控制漆膜/基材混色过渡带的剔除宽度：0.50 不剔除，0.75 剔除混色带',
+    'rz.zoom': '放大到 100%',
+    'rz.fit': '适应窗口',
+    'res.grip.tip': '上下拖动调整结果栏高度（双击复原）'
   };
 
   var EN = {
     'brand.name': 'Baige',
     'btn.open': 'Open image',
     'btn.calc': '▶ Calculate',
-    'btn.report': 'Report',
+    'btn.report': 'Export report',
     'btn.png': 'Export PNG',
     'btn.rec': 'Records',
     'chk.semi': 'Semi-auto',
@@ -210,7 +219,16 @@
     'file.rotated': 'rotated {0}°',
     'status.autoBlocks': 'updated: {0} blocks (click to exclude)',
     'src.link': 'Source · AGPL-3.0',
-    'lang.label': 'Language'
+    'lang.label': 'Language',
+    'ver.tip': 'Page build — if it differs from the server version the browser is using a cached copy',
+    'resol.h': 'Analysis resolution',
+    'resol.full': 'Full (native pixels, ≤6 MP)',
+    'resol.1800': '1800 px (standard, fast)',
+    'resol.1500': '1500 px (fastest)',
+    'pur.h.tip': 'Width of the coating/substrate blend band that is discarded: 0.50 keeps it, 0.75 drops it',
+    'rz.zoom': 'Zoom to 100%',
+    'rz.fit': 'Fit',
+    'res.grip.tip': 'Drag up/down to resize the result panel (double-click to reset)'
   };
 
   var DICT = { zh: ZH, en: EN };

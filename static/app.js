@@ -2713,8 +2713,8 @@ async function changeRes(res) {
 }
 
 /* ------------------------------------------------------------------ 导出 */
-async function download(path, name) {
-  const body = Object.assign(payload(), { name: S.name || T('结果', 'result') });
+async function download(path, name, extra) {
+  const body = Object.assign(payload(), { name: S.name || T('结果', 'result') }, extra || {});
   const r = await fetch(path, {
     method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Baige-Lang': I18N.lang }, body: JSON.stringify(body),
   });
@@ -3003,7 +3003,11 @@ $('#btnCalc').onclick = () => {
 };
 $('#btnFit').onclick = fitView;
 $('#btnOne').onclick = zoomOne;
-$('#btnReport').onclick = () => download('api/export/report', (S.name || T('结果', 'result')).replace(/\.[^.]+$/, '') + T('_百格报告.pdf', '_crosscut_report.pdf'));
+$('#btnReport').onclick = () => download('api/export/report',
+  (S.name || T('结果', 'result')).replace(/\.[^.]+$/, '') + T('_百格报告.pdf', '_crosscut_report.pdf'),
+  // 报告要用「当前判法」重算：payload() 里 mode 会被 srvMode() 折成 width（像素分析用），
+  // 但报告必须照界面上的判法出数，否则标准百格的报告会和屏幕上的数不一样
+  { mode: S.exmode });
 $('#btnPng').onclick = () => download('api/export/png', (S.name || T('结果', 'result')).replace(/\.[^.]+$/, '') + T('_标注.png', '_annotated.png'));
 
 /* ---- 结果栏高度：拖顶部把手上下调（往上 = 变高），双击复原 ----
