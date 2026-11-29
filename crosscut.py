@@ -708,6 +708,101 @@ def measure_marks(rgb, p0, p1, min_marks=3):
             "mark_w": float(np.median([b[1] for b in full]) * px_per_sample)}
 
 
+def _snap_point_to_mark(rgb, pt, u, n, r=14.0):
+    """在 pt 附近沿法向 n (±r px) 找刻度线中心（或台阶边缘，如端面零点）。"""
+    p = np.array(pt, dtype=np.float64)
+    profs = []
+    for du in (-2.0, 0.0, 2.0):
+        c = p + u * du
+        pr, _ = sample_line(rgb, tuple(c - n * r), tuple(c + n * r), n=int(r * 4) + 1)
+        if pr is not None:
+            profs.append(pr)
+    if not profs:
+        return None
+    prof = np.mean(profs, axis=0)
+    m = len(prof)
+    t_vals = np.linspace(-r, r, m)
+    k = max(3, m // 5)
+    bg_l = float(np.median(prof[:k]))
+    bg_r = float(np.median(prof[-k:]))
+    bg = np.linspace(bg_l, bg_r, m)
+    dev = bg - prof
+    if abs(dev.min()) > abs(dev.max()) * 1.3 and abs(dev.min()) > 6.0:
+        dev = -dev
+    sm = np.convolve(dev, [0.25, 0.5, 0.25], mode="same")
+    peak_max = float(sm.max())
+    if peak_max >= 6.0 and abs(bg_l - bg_r) < 0.7 * peak_max + 8.0:
+        cands = [i for i in range(1, m - 1)
+                 if sm[i] >= sm[i - 1] and sm[i] >= sm[i + 1]
+                 and sm[i] >= max(6.0, 0.45 * peak_max)]
+        if cands:
+            best_i = min(cands, key=lambda i: abs(t_vals[i]) - 0.1 * sm[i])
+            thr = 0.4 * sm[best_i]
+            l = h = best_i
+            while l > 0 and sm[l - 1] >= thr:
+                l -= 1
+            while h < m - 1 and sm[h + 1] >= thr:
+                h += 1
+            w = np.clip(sm[l:h + 1] - 0.3 * thr, 1e-3, None)
+            dt = float((w * t_vals[l:h + 1]).sum() / w.sum())
+            return p + n * dt, "line"
+    g = np.abs(np.gradient(np.convolve(prof, [0.25, 0.5, 0.25], mode="same")))
+    gmax = float(g.max())
+    if gmax >= 3.0:
+        cands = [i for i in range(1, m - 1)
+                 if g[i] >= g[i - 1] and g[i] >= g[i + 1] and g[i] >= 0.5 * gmax]
+        if cands:
+            best_i = min(cands, key=lambda i: abs(t_vals[i]))
+            thr = 0.5 * g[best_i]
+            l = h = best_i
+            while l > 0 and g[l - 1] >= thr:
+                l -= 1
+            while h < m - 1 and g[h + 1] >= thr:
+                h += 1
+            w = np.clip(g[l:h + 1], 1e-3, None)
+            dt = float((w * t_vals[l:h + 1]).sum() / w.sum())
+            return p + n * dt, "edge"
+    return None
+
+
+def snap_mark_line(rgb, pa, pb, r=14.0):
+    """把人点的刻度线两头 (pa, pb) 局部法向吸附到真实刻度中心线上（5 点稳健拟合）。"""
+    pa_v = np.array(pa, dtype=np.float64)
+    pb_v = np.array(pb, dtype=np.float64)
+    v = pb_v - pa_v
+    length = float(np.linalg.norm(v))
+    if length < 4.0:
+        return [float(pa_v[0]), float(pa_v[1])], [float(pb_v[0]), float(pb_v[1])], False
+    u = v / length
+    n = np.array([-u[1], u[0]])
+    pts = []
+    for f in (0.0, 0.25, 0.5, 0.75, 1.0):
+        res = _snap_point_to_mark(rgb, pa_v + v * f, u, n, r=r)
+        if res is not None:
+            pts.append(res[0])
+    if len(pts) < 2:
+        return [float(pa_v[0]), float(pa_v[1])], [float(pb_v[0]), float(pb_v[1])], False
+    P = np.array(pts, dtype=np.float64)
+    mean = P.mean(axis=0)
+    _, _, vt = np.linalg.svd(P - mean)
+    lu = vt[0]
+    if np.dot(lu, u) < 0:
+        lu = -lu
+    ln = np.array([-lu[1], lu[0]])
+    resids = np.abs((P - mean) @ ln)
+    inliers = resids <= 1.5
+    if int(inliers.sum()) >= 2 and not bool(inliers.all()):
+        P = P[inliers]
+        mean = P.mean(axis=0)
+        _, _, vt = np.linalg.svd(P - mean)
+        lu = vt[0]
+        if np.dot(lu, u) < 0:
+            lu = -lu
+    pa2 = mean + lu * float(np.dot(pa_v - mean, lu))
+    pb2 = mean + lu * float(np.dot(pb_v - mean, lu))
+    return [float(pa2[0]), float(pa2[1])], [float(pb2[0]), float(pb2[1])], True
+
+
 def measure_line_width(rgb, p0, p1):
     """横跨刀缝拖一条线，用剖面半高宽（FWHM）估计刀缝宽度
 

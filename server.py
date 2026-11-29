@@ -831,6 +831,14 @@ class ScaleReq(BaseModel):
     p1: list[float]
 
 
+class ScaleSnapReq(BaseModel):
+    """四点标尺标定：分别把两条刻度线两端点局部吸附到刻度中心，并可选沿中线校验 1mm 间距"""
+    id: str
+    res: str = "1800"
+    l1: list[list[float]]   # [[x0,y0], [x1,y1]]
+    l2: list[list[float]]   # [[x2,y2], [x3,y3]]
+
+
 class RotateReq(BaseModel):
     id: str
     deg: float = 0.0
@@ -2897,7 +2905,7 @@ async def api_scale(req: ScaleReq):
 
     def run():
         with sess.lock:
-            work = sess.work(side)
+            work = sess.work_img(side)
             ow = sess.full_img().size[0]
             scale = ow / float(work["size"][0])
             res = cc.measure_marks(work["rgb"], tuple(req.p0), tuple(req.p1))
@@ -2913,6 +2921,42 @@ async def api_scale(req: ScaleReq):
             res["pitch_full"] = res["pitch"] * scale
             res["length_full"] = res["length"] * scale
             return res
+
+    return await run_in_threadpool(run)
+
+
+@app.post("/api/scale_snap")
+async def api_scale_snap(req: ScaleSnapReq):
+    """四点吸附标定：分别吸附两条刻度线中心，算两线夹角与法线距离，并沿中线自检刻度间距"""
+    sess = get_session(req.id)
+    side = _res_to_side(req.res, sess.full_img())
+
+    def run():
+        with sess.lock:
+            work = sess.work_img(side)
+            rgb = work["rgb"]
+            ow = sess.full_img().size[0]
+            scale = ow / float(work["size"][0])
+            p1, p2, ok1 = cc.snap_mark_line(rgb, req.l1[0], req.l1[1])
+            p3, p4, ok2 = cc.snap_mark_line(rgb, req.l2[0], req.l2[1])
+            m1 = [(p1[0] + p2[0]) * 0.5, (p1[1] + p2[1]) * 0.5]
+            m2 = [(p3[0] + p4[0]) * 0.5, (p3[1] + p4[1]) * 0.5]
+            # 仅作参考校验：沿两条刻度线中点连线扫一次局部刻度间距
+            check = cc.measure_marks(rgb, tuple(m1), tuple(m2))
+            return {
+                "ok": True,
+                "l1": [p1, p2],
+                "l2": [p3, p4],
+                "snapped": [ok1, ok2],
+                "scale": scale,
+                "check": None if check is None else {
+                    "n": check["n"],
+                    "pitch": check["pitch"],
+                    "resid": check["resid"],
+                    "span": check["span"],
+                    "span_full": check["span"] * scale,
+                },
+            }
 
     return await run_in_threadpool(run)
 
