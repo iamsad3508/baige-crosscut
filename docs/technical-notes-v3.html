@@ -1,0 +1,421 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>百格附着力图像分析工具 · 技术说明 v3</title>
+<style>
+:root{--ink:#111827;--mut:#6b7280;--line:#e5e7eb;--band:#f3f4f6;--acc:#1d4ed8}
+*{box-sizing:border-box}
+body{margin:0;padding:0;font:13.5px/1.62 -apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans CJK SC","WenQuanYi Micro Hei","Microsoft YaHei",sans-serif;color:var(--ink)}
+h1{font-size:25px;margin:0 0 4px;letter-spacing:.2px}
+.sub{color:var(--mut);font-size:13px;margin:0 0 6px}
+.meta{color:var(--mut);font-size:12px;border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:8px 0;margin:14px 0 22px;line-height:1.75}
+h2{font-size:18px;margin:26px 0 10px;padding-bottom:6px;border-bottom:2px solid var(--ink);page-break-after:avoid}
+h3{font-size:14.5px;margin:16px 0 6px;color:#0f172a;page-break-after:avoid}
+p{margin:7px 0}
+ul,ol{margin:7px 0 7px 20px;padding:0}
+li{margin:3px 0}
+table{width:100%;border-collapse:collapse;font-size:12.5px;margin:9px 0 12px;page-break-inside:avoid}
+th,td{border:1px solid var(--line);padding:5px 7px;text-align:left;vertical-align:top}
+th{background:var(--band);font-weight:600}
+td.n{text-align:right;white-space:nowrap}
+code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;background:#f6f8fa;padding:1px 4px;border-radius:3px}
+pre{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11.5px;line-height:1.55;background:#f6f8fa;border:1px solid var(--line);border-left:3px solid var(--acc);padding:9px 11px;border-radius:0 4px 4px 0;overflow:auto;margin:9px 0;page-break-inside:avoid}
+.note{background:#fffbeb;border-left:3px solid #b45309;padding:8px 11px;font-size:12.5px;margin:9px 0;border-radius:0 4px 4px 0}
+.formula{background:#eef2ff;border:1px solid #c7d2fe;padding:10px 12px;border-radius:5px;font-size:13px;margin:10px 0;text-align:center}
+.toc{font-size:13px;line-height:2.05;column-count:1}
+.toc div{display:flex;justify-content:space-between;border-bottom:1px dotted #d1d5db;padding:0 2px}
+.toc .t2{padding-left:18px;font-size:12.5px;color:#374151;border-bottom:none;line-height:1.95;display:block}
+.pb{page-break-before:always}
+</style>
+</head>
+<body>
+
+<h1>百格附着力图像分析工具 · 技术说明</h1>
+<p class="sub">Cross-Cut Adhesion Image Analyzer</p>
+<p class="meta">
+适用版本：<b>v3.0</b>（页面缓存号 <code>?v=324</code>，算法版本 2.17）　｜　
+参照标准：ASTM D3359 Method B / ISO 2409 / GB/T 9286　｜　
+文档日期：2026-11-29<br>
+说明范围：安装部署、三种判法的原理、界面每个数字的来历、记录与导出。
+</p>
+
+<h2>目录</h2>
+<div class="toc">
+<div><span>1　概述与判级标准</span><span></span></div>
+<div class="t2"><span>1.1 工具做什么</span><span>1.2 三种判法</span><span>1.3 判级阈值</span><span>1.4 多选区</span></div>
+<div><span>2　安装与部署</span><span></span></div>
+<div class="t2"><span>2.1 环境要求</span><span>2.2 目录结构</span><span>2.3 三种启动方式</span><span>2.4 常驻服务</span><span>2.5 对外暴露与鉴权</span><span>2.6 资源与清理</span></div>
+<div><span>3　分析流程：从照片到判级</span><span></span></div>
+<div class="t2"><span>3.1 上传与视图</span><span>3.2 两种分析口径</span><span>3.3 颜色标定</span><span>3.4 刀缝剔除的两条路线</span><span>3.5 统计与判级</span></div>
+<div><span>4　刀缝阈值 k</span><span></span></div>
+<div class="t2"><span>4.1 k 曲线</span><span>4.2 按块数回落</span><span>4.3 按露底分布</span><span>4.4 判不出时的兜底</span><span>4.5 口径换算</span></div>
+<div><span>5　按标准百格</span><span></span></div>
+<div class="t2"><span>5.1 用几何围格</span><span>5.2 认线</span><span>5.3 成格与格距</span><span>5.4 只统计完整格</span><span>5.5 脱落公式</span><span>5.6 k 的边界</span><span>5.7 三处读数同源</span></div>
+<div><span>6　辅助判定工具</span><span></span></div>
+<div class="t2"><span>6.1 量尺</span><span>6.2 逐块确认</span><span>6.3 诊断明细</span></div>
+<div><span>7　记录与导出</span><span></span></div>
+<div class="t2"><span>7.1 记录</span><span>7.2 报告与标注图</span></div>
+<div><span>8　判定依据的边界与已知局限</span><span></span></div>
+<div><span>附录 A　常量与参数表</span><span></span></div>
+</div>
+
+<h2>1　概述与判级标准</h2>
+
+<h3>1.1 工具做什么</h3>
+<p>百格（划格法）附着力试验用刀具在涂层上划出网格，贴胶带撕拉后按脱落面积占比评级。人工判级靠目测比对标准图谱，同一张样张不同人常差一档。本工具把这一步量化：</p>
+<ul>
+<li>在照片上框出若干矩形选区（ROI），每处划格一个；</li>
+<li>吸取「完好漆膜」与「露底基材」两种颜色做参照，按 CIELab 色差把每个像素归到某一类；</li>
+<li>剔掉刀缝（划痕沟槽）这类本该忽略的细线，只把真正的涂层脱落算进分子；</li>
+<li>给出每个选区的脱落百分比、ASTM 0B–5B、ISO Gt0–Gt5，以及多选区的合计与最差值；</li>
+<li>可导出带结论的报告与标注图，可存为记录供以后复查。</li>
+</ul>
+
+<h3>1.2 三种判法</h3>
+<p>三种判法解决的是同一个问题——<b>哪些宽度的露底算刀缝、不算脱落</b>。它们在界面上是并列的三个选项（「量尺」页的「刀缝判法」），用哪一条取决于图：</p>
+<ul>
+<li><b>按块数回落</b>：扫 k=1…16，看「剔除后还剩几块露底」。刀缝剔干净后剩下的应该是少量大块，所以块数会先升后塌，塌落点就是缝宽。适合规则刀割百格、刀缝清晰的图。</li>
+<li><b>按露底分布</b>：量露底的厚度分布。刀缝是薄的、脱落是厚的，薄结构占主导时，分布本身就指向阈值。适合刀缝粗细不匀、划痕浅的图。</li>
+<li><b>按标准百格</b>：不靠形态学，而是把两族刀缝当成直线找出来，求交围成一个个格子，逐格统计。刀缝宽度按几何带扣除，崩边天然落在格子内、计入脱落。适合能看清完整网格的图，也是唯一能给出「这一格掉没掉」结构的判法。</li>
+</ul>
+<p>三条判法互不依赖，可以随时切换对比；切换后按新判法重新算，数字会变，属正常。</p>
+
+<h3>1.3 判级阈值</h3>
+<table>
+<tr><th>脱落面积</th><th>ASTM</th><th>ISO / GB</th><th>含义</th></tr>
+<tr><td>≤ 0.5%（视作 0）</td><td>5B</td><td>Gt0</td><td>切口边缘完全光滑，无脱落</td></tr>
+<tr><td>&gt; 0.5% 且 &lt; 5%</td><td>4B</td><td>Gt1</td><td>交叉处有小片脱落</td></tr>
+<tr><td>5% – 15%</td><td>3B</td><td>Gt2</td><td>沿切口边缘或交叉处脱落</td></tr>
+<tr><td>15% – 35%</td><td>2B</td><td>Gt3</td><td>沿切口边缘部分或全部大片脱落</td></tr>
+<tr><td>35% – 65%</td><td>1B</td><td>Gt4</td><td>沿切口大片脱落，或部分格子整块脱落</td></tr>
+<tr><td>&gt; 65%</td><td>0B</td><td>Gt5</td><td>脱落面积 &gt;65%</td></tr>
+</table>
+<p>0.5% 以下是噪声门限（<code>NOISE_PCT = 0.5</code>）：极干净的样张会被记 5B / Gt0，这是工程约定，与标准里「完全不脱落」的严格定义略有出入。阈值两侧的判定余量可以在「诊断明细」里看到。</p>
+
+<h3>1.4 多选区</h3>
+<p>ASTM 要求按最差区域记录。所以结果卡上大字显示的是<b>最差选区</b>的百分比与等级，合计（按面积加权）只作参考——面积加权会把局部严重脱落稀释掉，两者不等价。框多个选区时，选区列表与画布标签会分别标出每个选区的数。</p>
+
+<h2 class="pb">2　安装与部署</h2>
+
+<h3>2.1 环境要求</h3>
+<table>
+<tr><th>项目</th><th>要求</th></tr>
+<tr><td>操作系统</td><td>Linux（Debian/Ubuntu 或同类）或 Windows / macOS；常驻用 systemd</td></tr>
+<tr><td>Python</td><td>3.9 及以上，单独虚拟环境，不污染系统环境</td></tr>
+<tr><td>内存</td><td>建议 ≥ 2 GB；单张 6 MP 分析峰值约 0.6–0.7 GB</td></tr>
+<tr><td>磁盘</td><td>程序约 30 MB；数据目录随记录增长，留 ≥ 2 GB</td></tr>
+<tr><td>依赖</td><td><code>pillow</code> <code>numpy</code> <code>fastapi</code> <code>uvicorn[standard]</code> <code>python-multipart</code>（可选 <code>rawpy</code> 读 DNG）</td></tr>
+<tr><td>浏览器</td><td>Chrome / Edge / Safari 现代版本（前端是纯静态 HTML+JS）</td></tr>
+</table>
+<p>不需要 tkinter：桌面界面是可选的，Linux 没装 <code>python3-tk</code> 也能跑网页版。</p>
+
+<h3>2.2 目录结构</h3>
+<pre>/opt/baige/
+├── server.py          FastAPI 服务端（上传、分析、判法、记录、导出）
+├── crosscut.py        图像算法核心（颜色分类、开运算、厚度、连通域、判级）
+├── linefit.py         逐线几何（认线、排序、成格、刀缝带）
+├── gridfit.py         投影/自相关拟合（辅助与角度估计）
+├── launcher.py        双击启动器（只用标准库）
+├── static/            前端（index.html / app.js / i18n.js / style.css）
+├── docs/              技术说明、界面截图
+├── data/              运行期数据（可备份、可清空）
+│   ├── uploads/       上传的会话图（含分片目录 _chunks）
+│   ├── overlays/      标注图缓存
+│   └── records/       保存的记录，一条一个目录
+├── releases/          历史快照（回滚用）
+└── venv/              Python 虚拟环境</pre>
+
+<h3>2.3 三种启动方式</h3>
+
+<p><b>① 双击启动（不碰命令行）</b>：Windows 双击 <code>start.bat</code>，Linux 双击 <code>start.sh</code>（文件管理器若用编辑器打开它，右键 → 属性 → 允许作为程序执行），macOS 双击 <code>start.command</code>。它们只是壳，真正干活的是 <code>launcher.py</code>，只用标准库，所以「刚解压、什么都没装」也能跑：</p>
+<ol>
+<li>检查 Python 版本，低于 3.9 直接给可读提示并停在窗口里；</li>
+<li>在程序目录建 <code>.venv</code>（已存在就复用）；</li>
+<li>按 <code>requirements.txt</code> 的哈希判断要不要补装依赖；先走默认源，失败自动换国内镜像再试一次；</li>
+<li>从 8765 起找一个空闲端口，只监听 127.0.0.1；</li>
+<li>轮询 <code>/api/health</code> 直到真的应答（首次导入 numpy 要几秒），再打开浏览器；</li>
+<li>关窗口或 Ctrl+C = 结束 uvicorn 子进程。</li>
+</ol>
+<pre>launcher.py --port 9000      # 换端口
+launcher.py --no-browser     # 不自动开浏览器
+launcher.py --reset          # 依赖装坏了，重建 .venv
+launcher.py --lang en        # 强制英文界面</pre>
+<p>数据目录就在代码旁边，换机器只要整个文件夹拷走。</p>
+
+<p><b>② 手动起一次</b>：</p>
+<pre>python3 -m venv venv
+./venv/bin/pip install -U pip
+./venv/bin/pip install -r requirements.txt
+mkdir -p data/uploads data/overlays data/records
+./venv/bin/uvicorn server:app --host 127.0.0.1 --port 8765
+# 另开终端自检（health 免鉴权，返回 {"ok": true} 即正常）
+curl -s http://127.0.0.1:8765/api/health</pre>
+
+<p><b>③ systemd 常驻</b>：见 2.4。</p>
+
+<h3>2.4 常驻服务</h3>
+<p>生产用 systemd 托管，<b>单 worker</b>——算法用的是进程内锁 + 信号量，开多 worker 会各自持一份分析缓存，内存翻倍且互不共享。</p>
+<pre># /etc/systemd/system/baige.service
+[Unit]
+Description=Baige cross-cut adhesion analysis (web)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/baige
+Environment=PYTHONPATH=
+ExecStart=/opt/baige/venv/bin/uvicorn server:app --host 127.0.0.1 --port 8765 \
+          --workers 1 --log-level warning
+Restart=always
+RestartSec=5
+# 内存护栏：超了先回收再杀，避免把同机其它服务一起拖死
+MemoryHigh=1200M
+MemoryMax=1800M
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ReadWritePaths=/opt/baige/data
+
+[Install]
+WantedBy=multi-user.target</pre>
+<pre>sudo systemctl daemon-reload
+sudo systemctl enable --now baige
+systemctl is-active baige        # 期望输出 active</pre>
+
+<h3>2.5 对外暴露与鉴权</h3>
+<ul>
+<li>服务只监听 <code>127.0.0.1</code>（或内网地址），应用自身不做登录；</li>
+<li>要远程访问就放在反向代理 / 单点登录后面（Nginx、Caddy、oauth2-proxy 等），鉴权由那一层负责；</li>
+<li>反代需允许较大的请求体：上传单张最大 60 MB；前端分片按 400 KB 发送，单片超过 4 MB 服务端会拒绝；</li>
+<li>不要把服务直接绑到公网地址上。</li>
+</ul>
+
+<h3>2.6 资源与清理策略</h3>
+<table>
+<tr><th>常量</th><th class="n">值</th><th>作用</th></tr>
+<tr><td><code>MAX_UPLOAD_MB</code></td><td class="n">60</td><td>单张上传上限</td></tr>
+<tr><td><code>MAX_PIXELS</code></td><td class="n">4000 万</td><td>原图总像素上限，超出拒收</td></tr>
+<tr><td><code>MAX_ANALYSIS_PIXELS</code></td><td class="n">600 万</td><td>分析图上限，超出等比缩小</td></tr>
+<tr><td><code>MAX_ROI_PIXELS</code></td><td class="n">800 万</td><td>选区原生模式的像素预算</td></tr>
+<tr><td><code>MAX_SESSIONS</code></td><td class="n">3</td><td>内存里同时保留的分析缓存张数</td></tr>
+<tr><td><code>KEEP_HOURS</code></td><td class="n">24</td><td>上传会话保留时长</td></tr>
+<tr><td><code>MAX_RECORDS</code></td><td class="n">400</td><td>记录条数上限</td></tr>
+<tr><td><code>RECORD_MIN_FREE_MB</code></td><td class="n">800</td><td>磁盘剩余低于此值拒绝保存</td></tr>
+<tr><td>重活信号量</td><td class="n">1</td><td>分析串行，防内存叠加</td></tr>
+</table>
+
+<h2 class="pb">3　分析流程：从照片到判级</h2>
+
+<h3>3.1 上传与视图</h3>
+<ol>
+<li>原图上传后存入 <code>data/uploads/</code>，一个会话一个目录；大图由前端切成 400 KB 分片逐个发，服务端拼回后校验能否解码。</li>
+<li>服务端建立两份数据：原图（用于导出与高倍查看）与分析图（长边受限、像素数 ≤ 600 万）。</li>
+<li>所有分析都在分析图上做，输出的 k 按「wire px」表示，即分析图像素；界面上的数字与 6 MP 口径可直接比较。</li>
+</ol>
+<p>6 MP 这个上限来自实测：3.5 MP → 6 MP 之间，「厚于 7 px 的成片脱落」会被少算 15~20%；6 MP 之后基本不变。</p>
+
+<h3>3.2 两种分析口径</h3>
+<table>
+<tr><th>口径</th><th>做法</th><th>适用</th></tr>
+<tr><td>整图 6 MP（关「选区原生」）</td><td>整幅降到约 600 万像素再分析</td><td>常规整幅照片；数值与历史记录可比</td></tr>
+<tr><td>选区原生（默认开）</td><td>只裁选区那几块，按原图像素分析，不降采样</td><td>小选区、细格；更细更快，k 仍按画布口径换算</td></tr>
+</table>
+
+<h3>3.3 颜色标定与像素分类</h3>
+<p>工具不是「猜颜色」，而是用你吸的两个样色做参照。核心步骤：</p>
+<ol>
+<li><b>转 Lab</b>：sRGB 先转线性，再转 CIELab。Lab 的欧氏距离比 RGB 更接近人眼差异。</li>
+<li><b>样色</b>：至少两个——漆膜（coat）与基材（sub）；可再加「忽略」（ignore，如背景、记号笔）。</li>
+<li><b>最近色</b>：每个像素取到各样色的最小 Lab 距离，得到归属 <code>best</code>。</li>
+<li><b>容差</b>：<code>mind &gt; tol</code> 的像素记为未分类，不计入任何一边（默认 25，滑块范围 3–120）。</li>
+<li><b>纯度</b>：定义混合比 <code>t = 到漆膜的距离 / (到漆膜距离 + 到基材距离)</code>；<code>1−purity &lt; t &lt; purity</code> 划给过渡带（刀缝边、掉漆块边缘）。<code>purity = 0.5</code> 时不设过渡带。</li>
+</ol>
+<p><b>容差和纯度是两件事</b>：容差管「这个像素到底是不是漆膜/基材」（离两色都远 → 未分类）；纯度管「它更像漆膜还是更像露底，中间那圈算不算数」。调「诊断明细」能看到它们对结果的实际影响（容差敏感性、色差分布）。</p>
+
+<h3>3.4 刀缝剔除的两条路线</h3>
+<p>划格的刀缝本身就是露底，直接算进去会把 5B 读成 4B。工具有两条互不相同的路线：</p>
+<p><b>① 形态学开运算（用于「按块数回落」「按露底分布」）</b>：把露底掩膜先腐蚀再膨胀，宽度小于 k 的细线整体消失，块状脱落因为比 k 厚而保留。</p>
+<pre>kept     = dilate(erode(sub_mask, k), k)    # k×k 开运算
+sub_open = kept 的像素数                     # 只算真正脱落
+sub_raw  = 原始露底像素数                     # 剔除前，含刀缝</pre>
+<div class="note"><b>注意</b>：开运算只看厚度，不看形状。一块宽 6 px、长 200 px 的团状脱落，在 k=7 时会被整块删掉。</div>
+
+<p><b>② 刀缝带（用于「按标准百格」）</b>：认出的每根刀线，按其角度与 k 生成一条宽 k 的四边形带，带内像素整体不计入；带外的一律按像素分类统计。崩边发生在格子内部（带外），因此天然算作脱落；刀口本身（带内）不算。几何做法见第 5 章。</p>
+
+<h3>3.5 统计与判级</h3>
+<p>逐选区统计，再按面积加权给合计：</p>
+<div class="formula">分母 <code>denom = 漆膜像素 + 原始露底像素</code>　｜　脱落 <code>pct = 100 × 剔除后的露底像素 / denom</code></div>
+<ul>
+<li>分母用<b>原始露底</b>（含刀缝），即「刀缝本来也是裸基材，只是不算脱落」，避免剔除动作改变分母；</li>
+<li>未分类、过渡带像素不进分子也不进分母；</li>
+<li>每个选区各算一次，再按面积加权给合计；评级按最差选区给（见 1.4）。</li>
+</ul>
+<p>「按标准百格」不套用这条分母，它用自己的一套几何口径，见 5.5。</p>
+
+<h2>4　刀缝阈值 k</h2>
+
+<h3>4.1 k 曲线</h3>
+<p>把 k 从 1 扫到 16，每一档都算一遍，记录两个量：块数（剔除后露底连通域个数）和露底百分比。这条曲线可以在「量尺」页直接看、直接点——点某一档就用那一档的 k 重算。</p>
+<p>相邻整数 k 常落在同一视图档（偶数 k 与 k+1 等价），因此曲线里会出现成对相同的值，判据先按「值真的变了」去重。</p>
+
+<h3>4.2 按块数回落</h3>
+<p><b>物理依据</b>：刀缝被正确剔除后，剩下的脱落应该是「少量大块」；k 太小时刀缝连着脱落，被切成很多碎片，块数暴涨。所以块数曲线呈「低 → 峰值 → 回落」形态，回落并走平的那一档就是刀缝宽度。</p>
+<pre>levels = 按露底值去重后的档位
+peak   = max(levels.n)                       # 块数峰值
+i      = 峰值位置 + 1
+while 进这一档的块数 n &lt;= 0.25 × peak:        # 回落到四分之一以内
+    while 进这一档的露底跌幅 (levels[i-1].pct - levels[i].pct) &gt;= 2.0 pp:
+        i += 1                               # 还在大跌 = 没走平，继续往下一档
+    return levels[i]</pre>
+<p><b>为什么要第二步</b>：只看「≤25% 峰值」会停在暴跌段中间，把 k 定得偏小；加上「进档跌幅 ≥2 pp 就继续降」，才能在走平处停下。<b>为什么用 25%</b>：块数在正确剔除后会掉一个数量级，25% 是个宽松的「确实回落了」判据，不苛求精确比值。</p>
+
+<h3>4.3 按露底分布</h3>
+<p>不看块数，直接看露底厚度分布。厚度用逐层腐蚀测（≈2× 内切半径），分档 1–3 / 4–6 / 7–10 / 11–16 / ≥17 px：</p>
+<pre>thin_share = 厚度 &lt;= 10 px 的露底占全部露底的比例
+if thin_share &lt; 50%:  不给建议（图上多半是成片脱落）
+k = (薄结构累计到 75% 分位所在档的上界) + 2</pre>
+<p>这个值只是起点：随时可以在滑块、数字框或 k 曲线里改，改完立刻按新值重算。</p>
+
+<h3>4.4 判不出台阶时</h3>
+<p>如果块数从峰值一路慢慢下降、始终没落到 25% 以内（典型是「露底碎成很多小片」，刀缝与碎片宽度连续、没有分界），判法一给不出答案。顺序是：</p>
+<ol>
+<li>回落到判法二（露底厚度分布）给一个兜底 k；</li>
+<li>兜底也要过一道保险：按这个 k 排完，如果露底只剩原来的 5% 以下（等于把真实脱落也删了），就拒绝该建议；</li>
+<li>仍然没有值 → 沿用当前 k，并在界面显著位置给出常驻黄条（量尺页顶部），写明峰值、末档块数、当前用的 k，提示手挑一档。</li>
+</ol>
+<p>为什么要显眼提示：这类图上「沿用当前值」和「兜底建议值」可能正好跨过判级分界（例如 35.2% 是 1B、31.8% 是 2B）。静默给一个数字最危险，所以既给兜底值，也标明它的来源与不确定性。</p>
+
+<h3>4.5 口径换算</h3>
+<p>界面的 k 是「分析图（wire px）」口径。若启用了选区原生，选区是按原图像素分析的，服务端用视图倍率 <code>px_out = 视图 px</code> 把 k 换算过去（<code>k_view = max(1, round(len_in(k)))</code>），所以同一个 k 在两种口径下含义一致、结果可比。</p>
+
+<h2 class="pb">5　按标准百格</h2>
+
+<h3>5.1 用几何围格，而不是形态学</h3>
+<p>前两条判法都在「猜一个宽度」，第三条不猜：把划格的两族刀线当成直线找出来，求交围成一个个四边形格子，逐格统计。<b>刀缝宽度由几何带直接扣掉，崩边落在格子内部，自然计入脱落</b>——这正是不崩边时人工用「块数 + 露底」、崩边时「把刀宽扣掉」的那套算法。</p>
+<p>这一判法只在「量尺」页选中「按标准百格」时启用，界面上只留一个可调的量：刀缝阈值 k（即「忽略细线宽度」）。认线、铺格、统计全部由程序完成。</p>
+
+<h3>5.2 认线</h3>
+<p>入口是 <code>linefit.detect_lines_v2</code>，不假设 90° 正交、不假设 11 刀、不假设全局平行：</p>
+<ol>
+<li><b>工作尺度</b>：选区短边 &lt; 400 px 时放大（最多 2×），长边 &gt; 900 px 时缩小，算完再换算回调用方坐标，保证细格也能认出线。</li>
+<li><b>两个主方向</b>：在选区灰度上做方向直方图（结构张量），取能量最高的两个方向作为两族线的初值。</li>
+<li><b>链式拟合</b>：沿每个方向切出重叠条带，在条带内找投影峰，再逐条连成线——每根线有自己的角度和位置，所以斜交、扇形、不等距都能表达。</li>
+<li><b>极性判定</b>：刀缝可能是暗线也可能是亮线（反光），按条带对比度自动判断。</li>
+<li><b>实测缝宽</b>：从条带剖面量出缝宽（<code>w_x / w_y / w_est</code>），作为 k 的起点；之后人调 k 不再被覆盖。</li>
+</ol>
+<p>认线失败时不会硬算：返回失败原因（线太少、选区太小、极性不明），界面上直接说明「把框贴着整片百格画紧一点」。</p>
+
+<h3>5.3 成格与格距</h3>
+<p>两族线两两求交，相邻四点围成一个四边形，就是一个格子。排序时<b>不能拿 rho 差当格距</b>——远离开原点的倾斜线，±2° 就能让 rho 差上百像素；正确做法是算相邻两根线中点在均值法线方向上的距离，取中位数当格距。</p>
+<pre>gap = |-(m1x - m0x)·sin(am) + (m1y - m0y)·cos(am)|     # m0/m1 为两线中点，am 为均值角</pre>
+
+<h3>5.4 只统计完整格</h3>
+<p>选区是手画的，边上的格子常被切断。这些残边<b>不进入统计</b>，否则「半个格子」会被当成一个格子，百分比随框的位置漂移。筛选条件：</p>
+<ol>
+<li>四边形四个顶点都完整落在图内（容差 0.5 px）；</li>
+<li>格子落在选区内的面积 ≥ 90%（被选区边裁断的不算）；</li>
+<li>几何面积 ≥ 全部候选格中位数的 45%（透视外沿的畸变碎格不算）。</li>
+</ol>
+<p>被剔除的个数会在面板上写出（<code>cells_dropped</code> / 有效完整格数），不会悄悄少算。</p>
+
+<h3>5.5 脱落公式</h3>
+<p>以「完整百格」为单位，刀缝带内的露底要从分子和分母里同时扣掉——它既不是脱落，也不该算进有效面积：</p>
+<div class="formula">
+脱落% = <span style="display:inline-block;text-align:center;vertical-align:middle">
+<span style="border-bottom:1px solid #111827;padding:0 6px">完整百格内原始露底 − 刀缝带内的露底</span><br>
+<span style="padding:0 6px">漆膜 + 原始露底 − 刀缝带内的露底</span>
+</span>
+</div>
+<ul>
+<li><b>分子</b>：格子里的露底总量，减掉落在刀缝带里的部分。刀口崩边在带外，因此留在分子里——崩边算脱落。</li>
+<li><b>分母</b>：格子的有效面积，同样减掉刀缝带里的露底；剩余的就是「真实的漆膜 + 真实露出的基材」。</li>
+<li>逐格算完再按面积汇总；每格的百分比也单独回传，供画布与报告使用。</li>
+</ul>
+<p>这样调大 k 时，分子分母同步缩水，百分比单调下降，不会出现「k 怎么调数都不动」。</p>
+
+<h3>5.6 k 的物理边界</h3>
+<p>刀缝带不能宽过格距的一半，否则小格子会被整格扣光、面积算成 0 而被丢掉。实际取值：</p>
+<div class="formula"><code>k_eff = min(k, 0.45 × 格距)</code>，且不小于 1 px</div>
+<p>界面上显示的「实扣刀宽」就是这个 <code>k_eff</code>；当你把 k 调到超过格距 45% 时，它就不再变大了，这是几何约束，不是没生效。</p>
+
+<h3>5.7 三处读数同源</h3>
+<p>同一个结果会出现在三个地方：画布选区左上角的标签（如 <code>R1  50.85%  1B</code>）、左侧选区列表、结果卡。三处都读同一个 <code>total.pct</code> 与等级，保留两位小数；调 k 之后一起变。</p>
+<p>如果三处不一致，先看页面版本号（顶栏）是不是最新——旧缓存会让新算法配旧前端。</p>
+
+<h2 class="pb">6　辅助判定工具</h2>
+
+<h3>6.1 量尺</h3>
+<p>在图上垂直于刀缝横向拖一小段（≥30 px），工具沿这条线采样灰度，给出两个宽度：<b>半高宽</b>（缝心，半高全宽）和<b>全宽</b>（含两侧发虚的边缘）。「用测量值」会把阈值设为全宽 +1 px——半高宽只是缝心，边缘也得一起排掉。多次测量可「用平均值」汇总。</p>
+
+<h3>6.2 逐块确认</h3>
+<p>把剔除后的露底按连通域编号列出（8 邻接，行游程 + 并查集，最小面积 30 px、最多 240 块）。被误判成刀缝的块可以逐块排除，百分比、判级、存进记录的数一起实时重算；排除清单随记录保存、复开时按编号复原。</p>
+<p>块确认页与结果栏共用同一套 <code>keep_mask</code> + 连通域实现，所以块数、块面积与结果栏的百分比永远同源。</p>
+
+<h3>6.3 诊断明细</h3>
+<p>勾选顶栏「诊断明细」后，结果里追加：</p>
+<table>
+<tr><th>项目</th><th>内容</th></tr>
+<tr><td>判定余量</td><td>当前百分比离上下判级分界各差几个百分点</td></tr>
+<tr><td>露底厚度分布</td><td>五个厚度档各占多少（刀缝该切到哪的直观依据）</td></tr>
+<tr><td>每选区构成</td><td>面积、漆膜/露底/刀缝排除/过渡/未分类各自的像素与占比</td></tr>
+<tr><td>容差敏感性</td><td>容差 ±25% 时结果变化多少；不变说明这张图对容差不敏感</td></tr>
+<tr><td>色差分布</td><td>中位 / 90 / 99 分位色差，以及不同容差下未分类像素的占比</td></tr>
+<tr><td>逐块确认摘要</td><td>块数、已排除块数、排除后的百分比</td></tr>
+</table>
+<p>关闭时结果栏只保留「总判级 + 各选区百分比与判级 + 合计」这一层，避免一次看太多数字。</p>
+
+<h2>7　记录与导出</h2>
+
+<h3>7.1 记录</h3>
+<p>「保存到记录」把图、选区、吸色、参数（k、容差、纯度）与结果一起存到 <code>data/records/</code>，一条一个目录（<code>record.json</code> + 存档图 + 缩略图）。同一个会话、同一组选区再存一次是<b>就地更新</b>，不会多出一条。</p>
+<p>标准百格的记录还会存下认出来的线集合与 k。复开时按同一组参数重算：如果重算值和存档不一致（算法或参数变过），状态栏会写明差多少、以现在为准，不会让人以为记错了。</p>
+
+<h3>7.2 报告与标注图</h3>
+<p>「导出报告」出一页式 PDF（或 HTML），内容包括：</p>
+<ul>
+<li>结论：每个选区的百分比、ASTM / ISO 等级，合计与最差区域；</li>
+<li>两张图：原图与标注图（选区块、脱落块轮廓）；</li>
+<li>参数表：k、容差、纯度、分析口径、算法与软件版本；</li>
+<li>参考色块与逐选区构成（漆膜/露底/未分类）。</li>
+</ul>
+<p>「导出标注图」出 PNG，图上带结论以及复现它需要的全部参数（k、容差、纯度）和两个参考色。</p>
+
+<h2>8　判定依据的边界与已知局限</h2>
+<p><b>薄而大的团状脱落会被开运算误删。</b>开运算只看厚度，不看形状。曾试过「按形状判」（细长的算刀缝、团状的算脱落），但网格连通时形状特征不稳，实测不如块数判据。</p>
+<p><b>刀缝与脱落宽度连续时没有台阶。</b>这时任何自动判法都只是猜：工具的做法是给兜底值 + 显眼警告 + 一条可点选的 k 曲线，让人做最后判断（见 4.4）。「按标准百格」不受这一条限制——它用几何而不是宽度判缝。</p>
+<p><b>颜色标定决定下限。</b>白平衡偏移、反光、阴影会让同一种材料在同一张图上出现两个色相；此时应多吸几个样色或直接调容差，并看「容差敏感性」那一行是否稳定。</p>
+<p><b>标准百格在极端透视下会丢格。</b>四个顶点必须完整在图内、且 ≥90% 落在选区里；斜拍、鱼眼、外沿畸变会让最外一圈格子被剔除，面板上的有效格数会小于理论格数。这是按「只统计完整格」换来的稳定性。</p>
+<p><b>0.5% 噪声门限与外沿。</b>极干净的样张会被记 5B/Gt0，与「完全不脱落」的严格定义略有出入。</p>
+<p><b>面积占比不等于面积均值。</b>多选区合计按面积加权，ASTM 判级要看最差区域，两者不等价，看结论请以最差值为准。</p>
+
+<h2 class="pb">附录 A　常量与参数表</h2>
+<table>
+<tr><th>参数</th><th class="n">默认 / 范围</th><th>说明</th></tr>
+<tr><td>NOISE_PCT</td><td class="n">0.5%</td><td>低于此值按 0 计（5B / Gt0）</td></tr>
+<tr><td>判级分界</td><td class="n">0.5 / 5 / 15 / 35 / 65 %</td><td>ASTM 0B–5B 与 ISO Gt0–Gt5</td></tr>
+<tr><td>颜色容差 tol</td><td class="n">默认 25，3–120</td><td>超出记为未分类</td></tr>
+<tr><td>露底纯度 purity</td><td class="n">默认 0.50，0.50–0.99</td><td>过渡带剔除宽度</td></tr>
+<tr><td>刀缝阈值 k</td><td class="n">1–60（滑块 1–25）</td><td>wire px；格网下受 0.45×格距约束</td></tr>
+<tr><td>k 曲线档位</td><td class="n">1–16</td><td>按值去重后参与判法</td></tr>
+<tr><td>厚度分档</td><td class="n">1–3 / 4–6 / 7–10 / 11–16 / ≥17 px</td><td>逐层腐蚀测得，≈2× 内切半径</td></tr>
+<tr><td>薄结构阈值</td><td class="n">≤10 px 且占比 ≥50%</td><td>按露底分布给建议的前提</td></tr>
+<tr><td>块最小面积</td><td class="n">30 px</td><td>逐块确认计入的最小连通域</td></tr>
+<tr><td>块数上限</td><td class="n">240</td><td>逐块确认最多列出的块数</td></tr>
+<tr><td>分析像素上限</td><td class="n">600 万</td><td>超出等比缩小</td></tr>
+<tr><td>选区原生预算</td><td class="n">800 万</td><td>超出降采样</td></tr>
+<tr><td>工作分辨率</td><td class="n">1800 px（长边）</td><td>整图口径的工作尺度</td></tr>
+<tr><td>完整格判定</td><td class="n">≥90% 在选区内；面积 ≥45% 中位</td><td>只统计完整闭合格</td></tr>
+<tr><td>格距换算</td><td class="n">中点投影法线距离中位数</td><td>不用 rho 差</td></tr>
+<tr><td>上传分片</td><td class="n">400 KB / 片，单片 ≤4 MB</td><td>大图分片上传</td></tr>
+<tr><td>会话缓存</td><td class="n">3 张 / 24 小时</td><td>内存分析缓存</td></tr>
+<tr><td>记录上限</td><td class="n">400 条；磁盘 ≥800 MB</td><td>超出拒绝保存</td></tr>
+</table>
+
+<p style="margin-top:22px;color:#6b7280;font-size:12px;border-top:1px solid #e5e7eb;padding-top:8px">
+本文所述阈值、常量与流程均对应 v3.0 版本代码（算法版本 2.17）。数字类结论来自实际标定记录，样本有限，换批次材料时应重新核对。
+</p>
+
+</body>
+</html>

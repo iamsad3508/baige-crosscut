@@ -10,61 +10,53 @@ Frame each cross-hatched area, pick two reference colours (intact coating / expo
 
 ---
 
-## Why
+## Three steps
 
-Manual grading is comparison against printed reference pictures. Two people reading the same sample routinely disagree by one grade, and "how much came off" is never a number you can re-check later.
+1. **Open an image** — *Open image* in the top bar, or drop the file onto the window. Phone shots, camera files and scans all work.
+2. **Frame the lattice** — on the *Region* tab, drag a rectangle along the outermost cuts so it covers the whole cross-hatch. Frame each area separately; they become R1, R2…
+3. **Calculate and export** — press **▶ Calculate**, then *Export report* for a one-page PDF (conclusion, both images, every parameter) or *Export annotated* for a PNG.
 
-This tool reduces it to an area ratio you can recompute from the same photo at any time:
+For a first run, leave **Semi-auto** on: once you frame a region it picks the colours, derives the threshold and produces a result; you only check the numbers.
 
-```
-removed % = exposed-substrate pixels after groove removal
-            ──────────────────────────────────────────────
-            intact-coating pixels + raw exposed-substrate pixels
-```
+## The four tabs
 
-The numerator drops the lattice cuts (a cut is bare substrate, but it is not coating loss). The denominator uses the *raw* exposed area, so removing grooves never moves the baseline.
+- **Region** — draw / move / resize ROIs. Drag to move, drag a corner to resize, right-click or long-press to delete. Arrow keys nudge 1 px (Shift: 10 px), Ctrl+0 fits, Ctrl+1 goes 1:1, wheel zooms, middle-drag pans.
+- **Pick** — click intact coating, then exposed substrate. Optional *ignore* colours (background, marker). Two sliders: tolerance decides *is this pixel this material at all*; purity decides *does the half-and-half transition band count*.
+- **Ruler** — drag a short segment across a cut to measure it; this is also where the groove rule is chosen and **ignored line width** (`k`) is set. Under *By standard cross-cut* the tracing, cell building and statistics are fully automatic — only `k` is left to adjust.
+- **Blocks** — surviving exposed-substrate blobs are numbered; click a mis-detected cut to exclude it and the percentage and grade follow instantly.
 
-## Features
+## Three groove rules
 
-- **Multiple ROIs** — one per cross-hatch area; the conclusion follows the worst region, per ASTM
-- **CIELab colour calibration** — nearest-reference classification, with tolerance (unclassified) and purity (transition band) as separate controls
-- **Groove threshold `k`** — two independent rules, plus a full `k=1…16` curve you can read and click
-- **Per-block review** — every exposed-substrate blob listed by connected component; click to exclude a mis-detected cut and results recompute instantly
-- **Ruler** — measure across a cut; the measured full width becomes the threshold
-- **Diagnostics** — grading margin, exposure-thickness histogram, tolerance sensitivity, colour-distance distribution
-- **Records** — parameters and results saved; reopen later and get identical numbers
-- **Export** — CSV detail and an annotated result image
-- **Semi-automatic** — auto-picks colours and threshold once framing is done, still human-confirmable
+All three answer the same question: **how wide may exposed substrate be before it counts as a cut rather than coating loss?** They sit side by side on the *Ruler* tab and can be switched at any time.
 
-## How a measurement is made
+**By block count** — scan `k=1…16` and watch how many exposed blobs survive. Once the cuts are properly removed what remains should be a few large flakes, so the count rises to a peak and then collapses; the collapse point is the cut width. The rule takes the first level at ≤25 % of the peak, then keeps walking while removal still drops ≥2 pp per level, stopping where the curve flattens.
 
-1. **Upload** — the original is kept; analysis runs on a copy capped at 6 MP, or on native pixels inside the ROIs when *native ROI* is enabled.
-2. **Calibrate** — pick intact coating and exposed substrate; pixels go to CIELab and are assigned to the nearest reference. Distance beyond *tolerance* → **unclassified** (counted on neither side); mixed pixels inside the *purity* band → **transition**.
-3. **Remove grooves** — a `k×k` morphological opening: structures thinner than `k` disappear, blobs thicker than `k` survive.
-4. **Measure** — the ratio above, per ROI, then an area-weighted total.
-5. **Grade** — ASTM / ISO lookup; the reported grade is the worst ROI.
+![k curve and rules](docs/img/ui-knee.jpg)
 
-## Two ways to choose the groove threshold `k`
+**By exposure distribution** — measure the thickness distribution of exposed substrate (1-3 / 4-6 / 7-10 / 11-16 / ≥17 px). Cuts are thin, flakes are thick; when structures ≤10 px dominate, the 75th percentile of that thin population + 2 is the starting threshold.
 
-![k curve and rule](docs/img/ui-knee.jpg)
+**By standard cross-cut** — trace both families of cut lines, intersect them into quadrilateral cells, and measure cell by cell. The cut width is removed as a geometric band, so edge flaking stays inside the cell and counts as removal; only complete closed cells are counted, edge-clipped fragments are not. This is the rule for images where the full lattice is visible, and the only one that gives a per-cell answer.
 
-**By block count (default).** After grooves are removed correctly, what remains should be a few large flakes. Too small a `k` leaves the lattice connected and shreds the mask into hundreds of fragments, so the block count rises to a peak and then collapses; the collapse point is the cut width. The rule takes the first level at ≤25 % of the peak, then keeps walking while the removal percentage still drops ≥2 pp per level — stopping where the curve flattens.
+![standard cross-cut](docs/img/ui-grid.jpg)
 
-**By exposure-thickness distribution.** Thickness is measured by successive erosion (≈2× inscribed radius) and binned at 1-3 / 4-6 / 7-10 / 11-16 / ≥17 px. Cuts are thin, flakes are thick; when structures ≤10 px dominate the exposed area, the 75th percentile of that thin population + 2 becomes the starting threshold. That is a starting point only — it can be overridden at any time.
+If none of the rules can decide (continuous widths, no step), the tool falls back to the thickness suggestion, refuses it when it would erase real loss (≤5 % of the original left), and shows a persistent warning with the peak, the last level and the value in use.
 
-**When neither rule has an answer** (continuous thickness, no step), the tool falls back to the thickness suggestion, refuses it if it would erase real loss (≤5 % of the original left), and shows a persistent warning with the peak, the last level and the value in use — so a silent number never crosses a grade boundary unnoticed.
+## Reading the result
+
+- The headline figure is the **worst region** (ASTM records the worst area); the total is area-weighted and for reference only.
+- The same number appears in three places — the label at the top-left of the ROI on the canvas, the region list, and the result card. Same source, they move together.
+- Tick **Diagnostics** for the grading margin, exposure-thickness histogram, per-region composition, tolerance sensitivity, colour-distance distribution and block-review summary.
 
 ## Per-block review
 
-![per-block outline](docs/img/detail-blocks.jpg)
+![per-block outline](docs/img/ui-blocks.jpg)
 
 Connected components of the surviving mask are numbered (8-connectivity, min area 30 px, max 240 blocks). Mis-detected cut segments can be excluded one at a time; percentages, grade and the saved record all follow.
 
 ## Export
 
-![annotated export](docs/img/export-annotated.jpg)
-
-The annotated image carries the conclusion plus every parameter needed to reproduce it (`k`, tolerance, purity) and the reference colour swatches.
+**Export report** — one page (PDF or HTML): per-region percentage and grade, total and worst region, both images, the parameter table (`k`, tolerance, purity, analysis basis, algorithm and app version), reference swatches and per-region composition.
+**Export annotated** — a PNG carrying the conclusion plus every parameter needed to reproduce it.
 
 ## Grading
 
@@ -77,16 +69,16 @@ The annotated image carries the conclusion plus every parameter needed to reprod
 | 35 – 65 % | 1B | Gt4 |
 | > 65 % | 0B | Gt5 |
 
-## Run it (no command line needed)
+## Run it
 
 **Windows** — double-click `start.bat`.
 **Linux** — double-click `start.sh` (if the file manager opens it in an editor instead: right-click → *Allow executing file as program*), or run `./start.sh`.
 **macOS** — double-click `start.command`.
 
-The launcher speaks Chinese or English (`start.bat` passes `%*` through, so `start.bat --lang en` works; it also follows your system language).
+The launcher speaks Chinese or English (`start.bat --lang en` forces English; otherwise it follows your system language).
 It creates a local virtual environment under `.venv`, installs the dependencies (first run: 1–3 minutes, falls back to a mirror if PyPI is unreachable), starts the server on `127.0.0.1:8765` (next free port if taken) and opens your browser. Closing the window stops it. All data stays in the `data/` folder next to the code.
 
-Requirements: Python 3.9+ (Windows installer: tick *Add python.exe to PATH*; Debian/Ubuntu: `sudo apt install python3 python3-venv`). Tkinter is **not** needed — the desktop GUI is optional.
+Requirements: Python 3.9+ (Windows installer: tick *Add python.exe to PATH*; Debian/Ubuntu: `sudo apt install python3 python3-venv`). Tkinter is **not** needed.
 
 Manual start, if you prefer:
 
@@ -95,13 +87,15 @@ python3 -m venv venv && ./venv/bin/pip install -r requirements.txt
 ./venv/bin/uvicorn server:app --host 127.0.0.1 --port 8765
 ```
 
-The server binds loopback only and has no login of its own — it is meant to be published behind a reverse proxy / SSO if you need remote access.
+For a permanent install use systemd (single worker, `MemoryHigh/Max` guard rails); the unit file is in section 2.4 of the technical notes. The server binds loopback only and has no login of its own — publish it behind a reverse proxy / SSO if you need remote access.
 
 ## Layout
 
 ```
 server.py      FastAPI service: upload, analysis, threshold rules, records, export
 crosscut.py    imaging core: colour classification, opening, thickness, components, grading
+linefit.py     per-line geometry: tracing, ordering, cells, cut bands
+gridfit.py     projection / autocorrelation fitting (angle estimation and fallbacks)
 static/        front-end (plain HTML + JS, no build step)
 launcher.py    one-click launcher (venv + deps + server + browser)
 start.bat      Windows double-click entry point
@@ -111,19 +105,18 @@ data/          runtime data (upload sessions, overlays, records) — created on 
 releases/      deployment snapshots for rollback — not committed
 ```
 
+## Records
+
+*Save to records* stores the image, regions, parameters and result, one folder per record. Saving the same image with the same regions updates the existing record instead of adding another. Reopening recomputes from the stored parameters; if the number differs from the archive (algorithm or parameters changed), the difference is stated explicitly and the current value wins.
+
 ## Known limits
 
 - A morphological opening judges thickness, not shape: a thin but *wide* flake gets removed along with the cuts.
 - When cut width and flake width are continuous (no step in the curve), no automatic rule can decide; the tool gives a fallback value plus a prominent warning and leaves the call to the operator.
 - Colour calibration sets the floor: white balance, glare and shadows split one material into two hues. Watch the tolerance-sensitivity line.
+- Under extreme perspective the standard cross-cut rule drops the outermost cells (complete cells only); the panel reports the effective cell count.
 - Area-weighted totals are not ASTM conclusions — use the worst region.
 - Lattices cut by hand with a single blade are not a compliant specimen per the standards; results are valid for relative comparison only.
-
-## Troubleshooting
-
-- **`'65001' is not recognized as an internal or external command`** on Windows: the `.bat` was saved with Unix line endings. Windows `cmd.exe` needs **CRLF and ASCII**; re-download the zip from the current `master` (this is fixed, and `.gitattributes` now pins `*.bat` to CRLF).
-- **`python` not found**: reinstall Python with *Add python.exe to PATH* ticked, or run `py -3 launcher.py` directly.
-- **Port in use**: the launcher picks the next free port automatically; `--port 9000` forces one.
 
 ## Licence
 
@@ -143,7 +136,8 @@ grading responsibility stays with the inspector.
 
 ## Docs
 
-`docs/technical-notes-v2.02.pdf` — installation (including the one-click launcher), full algorithm, threshold rules and limits (Chinese, 14 pages).
+`docs/technical-notes-v3.pdf` — installation, the three groove rules, where every number on
+the screen comes from, records and export (Chinese, 13 pages). Source: `docs/technical-notes-v3.html`.
 
 ---
 
