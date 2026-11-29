@@ -65,8 +65,8 @@ MAX_ROI_PIXELS = 8_000_000
 
 # 算法版本：每次改动会影响判级数值的代码（吸色、容差、刀缝、判级阈值）就 +1。
 # 记录里存的是当时的版本，重开时能看出"数字为什么和存档不一样"。
-APP_VERSION = "2.82"      # 软件版本（发版时改）
-ALGO_VERSION = "2.15"      # 算法版本（改判级数值就 +1）
+APP_VERSION = "2.83"      # 软件版本（发版时改）
+ALGO_VERSION = "2.16"      # 算法版本（改判级数值就 +1）
 
 app = FastAPI(title="百格分析", docs_url=None, redoc_url=None, openapi_url=None)
 
@@ -3816,51 +3816,76 @@ def _line_model(view, labels, roles, union, lines, k, allow_flip=False):
             roles_flipped = True
 
     sc = view.len_out(1.0)
-    out_cells, tot_a, tot_k = [], 0.0, 0.0
+    out_cells = []
+    # 只统计两族真刀缝围成的「完整闭合内部格子」：
+    # 1) 先用完整格面积（不扣刀带）筛选并剔除贴图边/被选区裁剪的残缺边缘；
+    # 2) 按用户确认的「按标准百格」公式：
+    #      脱落% = (完整百格内原始露底 - 刀缝带内的露底) / 完整百格总面积（含漆膜+原始露底，不扣刀缝）
+    #    只把刀缝带里的露底从分子扣除（避免 k 调大压到完好漆膜时倒扣真脱落），分母保持整个有效百格不变。
+    raw_records = []
     for c in cells:
         q = c["quad"]
         xs = [p[0] for p in q]
         ys = [p[1] for p in q]
+        # 四个顶点都必须完整落在有效视图/选区范围内部（留 0.5px 容差），形成不了完整闭合框的边缘格不纳入统计
+        if min(xs) < -0.5 or max(xs) > W - 0.5 or min(ys) < -0.5 or max(ys) > H - 0.5:
+            continue
         x0, x1 = max(0, int(min(xs))), min(W, int(max(xs)) + 1)
         y0, y1 = max(0, int(min(ys))), min(H, int(max(ys)) + 1)
         if x1 - x0 < 2 or y1 - y0 < 2:
             continue
         m = Image.new("L", (x1 - x0, y1 - y0), 0)
         ImageDraw.Draw(m).polygon([(p[0] - x0, p[1] - y0) for p in q], fill=255)
-        mm = np.asarray(m) > 127
-        mm &= ~bandm[y0:y1, x0:x1]
+        mm_full = np.asarray(m) > 127
+        # 若格子有一部分落在选区 union 之外（被选区边裁断，形成不了完整格子），直接排除
+        u_sub = union[y0:y1, x0:x1]
+        full_px = int(mm_full.sum())
+        in_px = int((mm_full & u_sub).sum())
+        if full_px < 4 or in_px < 0.90 * full_px:
+            continue
+        mm_valid = mm_full & u_sub
+        raw_records.append((c, q, x0, y0, x1, y1, mm_valid, full_px))
+
+    # 剔除因透视外沿/异常畸变导致的极小残缺边缘格（< 中位几何面积的 45% 视为不成格）
+    if len(raw_records) >= 4:
+        med_full = float(np.median([r[7] for r in raw_records]))
+        raw_records = [r for r in raw_records if r[7] >= 0.45 * med_full]
+
+    tot_a = 0.0        # 完整百格总面积（漆膜 + 原始露底，不扣刀缝）
+    tot_sub_kept = 0.0 # 扣除刀缝带内的露底后，剩余的格内露底（含刀口崩边）
+    tot_k = 0.0        # 未脱落漆膜像素（扣刀带后）
+    tot_band_sub = 0.0
+    for c, q, x0, y0, x1, y1, mm_valid, _full_px in raw_records:
         wq = [[round(view.to_wire(p[0], p[1])[0], 1), round(view.to_wire(p[0], p[1])[1], 1)] for p in q]
         if not has_cls:
             out_cells.append({"i": c["i"], "j": c["j"], "quad": wq, "area": 0.0,
                               "kept": 0.0, "pct": None})
             continue
-        pp = (coat[y0:y1, x0:x1] | sub[y0:y1, x0:x1]) & mm
-        area = float(pp.sum())
-        if area < 1:
+        pp_all = (coat[y0:y1, x0:x1] | sub[y0:y1, x0:x1]) & mm_valid
+        area_all = float(pp_all.sum())
+        if area_all < 1:
             continue
-        kept = float((coat[y0:y1, x0:x1] & pp).sum())
-        # 这一格是否被视图边界裁掉：拿「没裁之前的矩形面积」比。用户明确说过刀缝间距
-        # 本来就不一样，所以不能拿“面积比中位数小”当裁掉的判据（那会把合法的小格子剔掉）。
-        _clip = (x0 > 0 and min(xs) < 0) or (x1 < W and max(xs) > W - 1) or \
-                (y0 > 0 and min(ys) < 0) or (y1 < H and max(ys) > H - 1)
-        out_cells.append({"i": c["i"], "j": c["j"], "quad": wq, "clipped": bool(_clip),
-                          "area": round(area * sc * sc, 1), "kept": round(kept * sc * sc, 1),
-                          "pct": 100.0 * (1.0 - kept / area)})
-        tot_a += area
-        tot_k += kept
+        bm_sub = bandm[y0:y1, x0:x1]
+        raw_sub_c = float((sub[y0:y1, x0:x1] & pp_all).sum())
+        band_sub_c = float((sub[y0:y1, x0:x1] & pp_all & bm_sub).sum())
+        rem_sub_c = max(0.0, raw_sub_c - band_sub_c)
+        kept_after_c = float((coat[y0:y1, x0:x1] & pp_all & ~bm_sub).sum())
+        cell_pct = 100.0 * rem_sub_c / area_all
+        out_cells.append({"i": c["i"], "j": c["j"], "quad": wq, "clipped": False,
+                          "area": round(area_all * sc * sc, 1),
+                          "kept": round(kept_after_c * sc * sc, 1),
+                          "pct": cell_pct})
+        tot_a += area_all
+        tot_sub_kept += rem_sub_c
+        tot_k += kept_after_c
+        tot_band_sub += band_sub_c
 
     if not out_cells:
         return {"ok": False, "warn": "grid.nocells",
-                "reason": L("线围出来的格子全落在选区外或面积太小——把线拖回选区里再试",
-                            "Every cell fell outside the region or was too small — move the lines back inside")}
-    # 被框边切掉大块的格子（框没贴紧最外一刀时最外一圈就是这种）不能按整格算权重：
-    # 它只有半格大，却和整格一样占一份，脱落率会被拉偏。只把面积 >= 0.6×中位数 的格子算进百分比，
-    # 被切掉的单独计数报给界面（用户看得到“哪几格没算”）。
-    # 只**报**被框裁到的残格数，不把它从百分比里剔除：
-    # 实测 9a 全框剔一格就从 17.50% 变成 14.57%（−3 个点），而那一格本来就是用户框进来的
-    # 一部分，剔掉反而和厂家的数对不上。宁可保留并如实标出“有 N 格被框切到”。
-    _trunc = [c for c in out_cells if c.get("clipped")]
-    pct = (100.0 * (1.0 - tot_k / max(tot_a, 1.0))) if has_cls else None
+                "reason": L("选区内未形成完整的百格格子——请将选区框完整盖住划格区后再试",
+                            "No complete grid cells inside the region — frame the full cross-cut grid and try again")}
+    _trunc = []
+    pct = (100.0 * tot_sub_kept / max(tot_a, 1.0)) if has_cls else None
     pct_all = pct
     # 透视等格加权口径（各格物理面积相等，仅当格子面积明显近大远小才做参考报告）
     pct_eq = (float(np.mean([c["pct"] for c in out_cells if c.get("pct") is not None]))

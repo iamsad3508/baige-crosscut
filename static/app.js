@@ -355,67 +355,12 @@ function drawModelGrid() {
     ctx.lineWidth = dragging ? 2 : 1;
     ctx.stroke();
   }
-  ctx.strokeStyle = 'rgba(70,225,255,.55)';
+  ctx.strokeStyle = 'rgba(70,225,255,.65)';
   ctx.lineWidth = 1;
   for (const c of g.cells) { gmPath(sh(c.quad)); ctx.stroke(); }
 
-  // 逐线模式下：先做一次选区框高亮/标签，再叠画线（不阻塞任何其它信息）
-  if (S.gmLine && S.gmLines) {
-    const dg3 = S.drag || {};
-    const dot = (pt, r, col, ring) => {
-      const s = toScreen(pt[0], pt[1]);
-      ctx.beginPath(); ctx.arc(s.x, s.y, r, 0, 6.2832);
-      ctx.fillStyle = col; ctx.fill();
-      ctx.lineWidth = ring ? 2 : 1;
-      ctx.strokeStyle = ring ? '#ffffff' : '#0d1117';
-      ctx.stroke();
-    };
-    for (const fam of ['a', 'b']) {
-      const col = fam === 'a' ? '#46e1ff' : '#ff7ad9';
-      (S.gmLines[fam] || []).forEach((L, i) => {
-        if (!L.p0 || !L.p1) return;
-        const hot = dg3.kind === 'gmline' && dg3.idx === i && ((dg3.axis === 'x' ? 'a' : 'b') === fam);
-        const s0 = toScreen(L.p0[0], L.p0[1]), s1 = toScreen(L.p1[0], L.p1[1]);
-        ctx.beginPath(); ctx.moveTo(s0.x, s0.y); ctx.lineTo(s1.x, s1.y);
-        ctx.strokeStyle = hot ? '#ffffff' : col; ctx.lineWidth = hot ? 2 : 1; ctx.stroke();
-        dot(L.p0, 4, col, false); dot(L.p1, 4, col, false);
-        if (L._ctr) dot(L._ctr, hot ? 7 : 5, hot ? '#ffffff' : col, true);
-      });
-    }
-  }
-
-  if (S.gmArea) {
-    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    for (const c of g.cells) {
-      const cx2 = (c.quad[0][0] + c.quad[2][0]) / 2 + gx, cy2 = (c.quad[0][1] + c.quad[2][1]) / 2 + gy;
-      const s = toScreen(cx2, cy2);
-      const p0 = toScreen(c.quad[0][0] + gx, c.quad[0][1] + gy), p1 = toScreen(c.quad[2][0] + gx, c.quad[2][1] + gy);
-      const cw = Math.abs(p1.x - p0.x), chh = Math.abs(p1.y - p0.y);
-      if (cw < 34 || chh < 20) continue;
-      if (c.pct == null) continue;                    // 没吸色就没有百分比，别印 null
-      const t1 = Math.round(100 - c.pct) + '%';       // 剩余漆膜占比
-      const t2 = gmAreaText(c.kept);                  // 剩余漆膜面积
-      ctx.font = '700 12px system-ui, sans-serif';
-      const w1 = ctx.measureText(t1).width;
-      ctx.font = '600 10px system-ui, sans-serif';
-      const w2 = ctx.measureText(t2).width;
-      const bw = Math.max(w1, w2) + 8;
-      const two = chh > 40;
-      ctx.fillStyle = 'rgba(8,10,16,.70)';
-      ctx.fillRect(s.x - bw / 2, s.y - (two ? 15 : 9), bw, two ? 30 : 18);
-      ctx.font = '700 12px system-ui, sans-serif';
-      ctx.fillStyle = c.pct <= 10 ? '#8dffa8' : (c.pct <= 60 ? '#ffe36e' : '#ff8b7d');
-      ctx.fillText(t1, s.x, s.y - (two ? 7 : 0));
-      if (two) {
-        ctx.font = '600 10px system-ui, sans-serif';
-        ctx.fillStyle = 'rgba(230,240,255,.92)';
-        ctx.fillText(t2, s.x, s.y + 7);
-      }
-    }
-  }
-
+  // 仅画有效闭合百格格子与橙色刀带，不再绘制单线拖拽圆点把手（纯自动识别+手调刀宽 k）
   // 角上的数字不在这儿画：跟别的判法一样，统一由 drawRois 的 R1 小标签出（同一字号、同一内容）。
-  // 这里以前画了个 20px 的深色大块，用户看着比常规标签大一倍。
   ctx.restore();
 }
 
@@ -428,51 +373,6 @@ function distSeg(px, py, a, b) {
 
 /* 画布上抓格网：靠近某根刀缝带 → 拖这一根；在框内空白处 → 整体平移 */
 function gmHitAt(ex, ey) {
-  const g = S.gm;
-  // 逐线模式：先抓三个把手（中心点 / 两个端点），它们比刀带更该优先响应
-  if (S.gmLine && S.gmLines) {
-    let best = null, bd = 12;
-    for (const fam of ['a', 'b']) {
-      (S.gmLines[fam] || []).forEach((L, i) => {
-        const axis = fam === 'a' ? 'x' : 'y';
-        const app = (pt, end) => {
-          if (!pt) return;
-          const s = toScreen(pt[0], pt[1]);
-          const d = Math.hypot(ex - s.x, ey - s.y);
-          if (d < bd) { bd = d; best = { axis, idx: i, end }; }
-        };
-        app(L._ctr, -1);
-        app(L.p0, 0);
-        app(L.p1, 1);
-      });
-    }
-    if (best) {
-      const fam = best.axis === 'x' ? 'a' : 'b';
-      const L = S.gmLines[fam][best.idx];
-      const rad = L.ang * Math.PI / 180;
-      return { axis: best.axis, idx: best.idx, n: [-Math.sin(rad), Math.cos(rad)], end: best.end };
-    }
-  }
-  if (!g || !g.bands) return null;
-  for (const b of g.bands) {
-    const q = (b.quad || b).map(p => toScreen(p[0], p[1]));
-    /* quad 顺序：0 左上、1 右上、2 右下、3 左下。
-       竖线的长轴是「上边中点 → 下边中点」，横线是「左边中点 → 右边中点」——
-       以前两种都用后者，竖线那段只有 k px 长，点哪儿都够不着，于是全都落进"整体平移"。 */
-    const a = b.axis === 'x'
-      ? { x: (q[0].x + q[1].x) / 2, y: (q[0].y + q[1].y) / 2 }
-      : { x: (q[0].x + q[3].x) / 2, y: (q[0].y + q[3].y) / 2 };
-    const c = b.axis === 'x'
-      ? { x: (q[3].x + q[2].x) / 2, y: (q[3].y + q[2].y) / 2 }
-      : { x: (q[1].x + q[2].x) / 2, y: (q[1].y + q[2].y) / 2 };
-    if (distSeg(ex, ey, a, c) < 10) return { axis: b.axis, idx: b.idx, n: b.n || [1, 0] };
-  }
-  const bx = g.box;
-  if (bx) {
-    const p0 = toScreen(bx[0], bx[1]), p1 = toScreen(bx[2], bx[3]);
-    if (ex > Math.min(p0.x, p1.x) && ex < Math.max(p0.x, p1.x)
-      && ey > Math.min(p0.y, p1.y) && ey < Math.max(p0.y, p1.y)) return { move: true };
-  }
   return null;
 }
 
@@ -496,27 +396,24 @@ function sanNums(o) {
 
 function gmBody(extra) {
   return sanNums(Object.assign({
-    // 格网一律用 full（= 画布这张 wire 图）算：预览分辨率下裁出来的内容与画布上的框对不上，
-    // 认缝会跑空（实测同一张图 full 认 11 条、prev 只认 1 条）
+    // 标准百格一律用 full（= 画布 wire 图）并由服务端自动认线（不允许拿选区框边强行充当格子边）
     id: S.id, res: 'full', rois: S.rois.map(r => ({ box: r.box, ang: r.ang })),
     samples: S.samples.map(x => ({ rgb: x.rgb, role: x.role })),
     tol: S.tol, purity: S.purity, line_px: S.line, mode: S.exmode,
     loc_tile: 64, loc_factor: 1.6, roi_native: S.roiNative,
-    model: true,
-    // 没手改过的那一边 → 让服务端自己数；两边都手改过就完全不认（永远以人为准）
-    auto_cols: !S.gmColsManual && S.gmCountsSig !== gmRoiSig(),
-    auto_rows: !S.gmRowsManual && S.gmCountsSig !== gmRoiSig(),
-    auto_angle: !S.gmAngManual,          // 框完就自己估歪角（只回建议，人改过就不再动）
+    model: false,
+    auto_cols: false,
+    auto_rows: false,
+    auto_angle: false,
     roles_auto: !S.samplesManual,
-    // 认线失败一次之后就不再赌认线，改走「按格距数格子」（否则每次都白发一轮请求）
-    auto_lines: (S.gmLine && !S.gmLines && !S.gmLatticeTry) || false,
-    lines: (S.gmLine && S.gmLines) || null,        // 颜色是自动分的 → 允许服务端按格内面积纠正角色
-    cols: +($('#gmCols') ? $('#gmCols').value : 0) || 0,
-    rows: +($('#gmRows') ? $('#gmRows').value : 0) || 0,
-    angle: +($('#gmAng') ? $('#gmAng').value : 0) || 0,
+    auto_lines: !S.gmLines,
+    lines: S.gmLines || null,
+    cols: 0,
+    rows: 0,
+    angle: 0,
     k_band: S.line || 0,
-    ox: S.gmOff.ox, oy: S.gmOff.oy,
-    line_dx: S.gmOff.dx.slice(), line_dy: S.gmOff.dy.slice(),
+    ox: 0, oy: 0,
+    line_dx: [], line_dy: [],
     overlay: !!S.showOverlay,
   }, extra || {}));
 }
@@ -527,73 +424,23 @@ function gmRoiSig() {
 }
 
 /* 列/行填的是「格子」数，刀线 = 格子数 + 1；把这层换算直接写在界面上，免得填反 */
-function updateGmLines() {
-  const el = $('#gmLines');
-  if (!el) return;
-  const c = +($('#gmCols') ? $('#gmCols').value : 0) || 0;
-  const r = +($('#gmRows') ? $('#gmRows').value : 0) || 0;
-  if (c < 2 || r < 2) { el.textContent = ''; return; }
-  // 逐线模式下这行就是用户唯一会看的「数」：必须把线数、格数、丢了几格写在一起。
-  // （用户原话：「面板上哪有什么格几个啊」——之前只写在状态栏，一闪就没了。）
-  let extra = '';
-  if (S.gmLine && S.gmLines) {
-    const nA = S.gmLines.a.length, nB = S.gmLines.b.length;
-    const nC = S.gm && S.gm.cells ? S.gm.cells.length : 0;
-    const drop = S.gm && S.gm.cells_dropped ? T('，丢 ' + S.gm.cells_dropped + ' 格', ', ' + S.gm.cells_dropped + ' dropped') : '';
-    const nt = S.gm && S.gm.cells_trunc ? T('，边缘残格 ' + S.gm.cells_trunc + ' 个（被框切到）', ', ' + S.gm.cells_trunc + ' edge-clipped') : '';
-    extra = T(`（逐线：线 ${nA}×${nB} 条 → 格 ${nC} 个${drop}${nt}）`,
-              ` (per-line: ${nA}×${nB} lines → ${nC} cells${drop}${nt})`);
-    // 按格距还该有几根线：对不上就把差额明说，省得用户自己盯着数
-    const ex = S.gm && S.gm.expect;
-    if (ex && ex.gap) {
-      // 框边离最近那根线多远：超过 0.35 格距就是“框没贴着最外一刀”，最外一圈格子会偏
-      const worst = [];
-      for (const [k, g0] of [['margin_a', ex.gap[0]], ['margin_b', ex.gap[1]]]) {
-        const m = ex[k];
-        if (!m || !g0) continue;
-        const over = Math.max(...m) / g0;
-        if (over > 0.35) worst.push(Math.round(Math.max(...m)));
-      }
-      if (worst.length) {
-        extra += T(`　⚠️ 框边离最近的刀缝还有 ${worst.join(' / ')} px，`
-                   + `建议贴着最外一刀重新框（现在最外一圈格子偏大，百分比会虚高）`,
-                   ` ⚠️ frame edge is ${worst.join(' / ')} px from the nearest cut`
-                   + ` — re-frame tight to the outermost cuts`);
-      }
-    }
-  }
-  el.textContent = T(`→ 竖刀线 ${c + 1} 条 ／ 横刀线 ${r + 1} 条（刀线比格子多 1）`,
-                     `→ ${c + 1} vertical cuts / ${r + 1} horizontal cuts (one more than cells)`) + extra;
-  // 左下角收尾：把这次真正算出来的数字留在那儿 2.6 秒（否则进度条一闪就没，看不出发生了什么）
-  if (S.gm && S.gmLines && S.gmLine) {
-    const nA = S.gmLines.a.length, nB = S.gmLines.b.length;
-    const nC = S.gm.cells ? S.gm.cells.length : 0;
-    const avg = S.gm.cells && S.gm.cells.length
-      ? (S.gm.cells.reduce((s2, x) => s2 + x.pct, 0) / S.gm.cells.length).toFixed(2) : '';
-    bgDone(T(`线 ${nA}×${nB} → ${nC} 格` + (avg ? `，平均 ${avg}%` : ''), ''),
-           /⚠/.test(extra));
-  } else if (S.gm && S.gm.cells) {
-    bgDone(T(`格网 ${c}×${r} → ${S.gm.cells.length} 格`, ''), /⚠/.test(extra));
-  }
-}
+function updateGmLines() {}
 
 function gmSummary(g) {
-  const n = g.cells.length;
-  const intact = g.cells.filter(c => c.pct <= 10).length;
-  const gone = g.cells.filter(c => c.pct > 60).length;
+  const n = (g.cells || []).length;
+  const intact = (g.cells || []).filter(c => c.pct != null && c.pct <= 10).length;
+  const gone = (g.cells || []).filter(c => c.pct != null && c.pct > 60).length;
   if (g.total.pct == null) {
-    return T('格子已铺好（' + g.cols + '×' + g.rows + '），但还没吸色：图上点一下完好漆膜、再点一下露底，'
-      + '或按「自动分色」', 'Grid laid out (' + g.cols + '×' + g.rows + ') but no samples: '
-      + 'click coating then bare, or press "Auto colours"');
+    return T('完整百格已识别（' + n + ' 格），请先吸取漆膜和基材颜色',
+             'Complete grid detected (' + n + ' cells), sample coating & substrate colours first');
   }
-  return T('框选区脱落 ', 'removal ') + fmt(g.total.pct, 1) + '% · '
+  return T('脱落率 ', 'removal ') + fmt(g.total.pct, 2) + '% · '
     + (g.total.pct_eq != null && Math.abs(g.total.pct_eq - g.total.pct) >= 0.8
        ? T('等格平均 ', 'cell-avg ') + fmt(g.total.pct_eq, 1) + '% · ' : '')
-    + T('未脱落 ', 'left ') + gmAreaText(g.total.kept) + ' / ' + gmAreaText(g.total.area)
-    + ' · ' + g.cols + '×' + g.rows + ' · ' + T('刀宽 ', 'blade ') + Math.round(g.k) + 'px'
-    + ' · ' + T('格距 ', 'pitch ') + Math.round(g.pitch_x) + '×' + Math.round(g.pitch_y) + 'px'
-    + ' · ' + T('完整格 ' + intact + '/' + n, 'intact ' + intact + '/' + n)
-    + (gone ? ' · ' + T('基本掉光 ' + gone, 'gone ' + gone) : '');
+    + T('有效格 ', 'cells ') + n + '（' + g.cols + '×' + g.rows + '）· '
+    + T('刀宽 ', 'blade ') + Math.round(g.k) + 'px · '
+    + T('未脱落 ', 'intact ') + intact + '/' + n
+    + (gone ? ' · ' + T('重度脱落 ', 'severe ') + gone : '');
 }
 
 /* 自动分色：按亮度把选区像素分两簇给一对色样。只是起点，图上点一下可改 */
@@ -658,7 +505,7 @@ function setGridCard(g) {
   const head = $('#summary');
   if (head) {
     head.textContent = `${T('框选区', 'Region')} ${pct.toFixed(2)}%  ${grd}`
-      + `（${g.cols}×${g.rows}，${T('格网口径', 'grid method')}）`;
+      + `（${g.cols}×${g.rows}，${T('标准百格', 'cross-cut')}）`;
     head.className = 'summary' + ((grd === '0B' || grd === '1B') ? ' bad' : '');
   }
   const ss = $('#sideSummary');
@@ -666,10 +513,10 @@ function setGridCard(g) {
   const bd = $('#resBadge');
   if (bd) { bd.textContent = grd; bd.className = 'rg ' + gcls(grd); bd.title = ''; }
   const pc = $('#resCardPct');
-  if (pc) pc.textContent = `${pct.toFixed(2)}% ${T('脱落（框选区·格网）', 'removal (region, grid)')}`;
+  if (pc) pc.textContent = `${pct.toFixed(2)}% ${T('脱落（按标准百格）', 'removal (standard cross-cut)')}`;
   const box = $('#resCardRows');
   if (box) {
-    box.innerHTML = `<div class="rrow"><span>${g.cols}×${g.rows}</span><span>${pct.toFixed(2)}%</span>`
+    box.innerHTML = `<div class="rrow"><span>${g.cols}×${g.rows} (${(g.cells || []).length}${T('格', ' cells')})</span><span>${pct.toFixed(2)}%</span>`
       + `<span class="rg ${gcls(grd)}">${grd}</span></div>`;
   }
 }
@@ -677,249 +524,77 @@ function setGridCard(g) {
 async function runModelGrid(extra) {
   if (!S.id) { setStatus(T('先打开一张图', 'Open an image first')); return; }
   if (!S.rois.length) { setStatus(T('先在图上拖一个选区，把整片百格框住', 'Draw a region around the grid first')); return; }
-  if (S.busy) { scheduleGm(200); return; }        // 分析还没跑完：排队，别丢
-  // 选区动过（挪/缩放/转角度）而手上的线还是按旧框算的 → 作废重认。
-  // 这是「调了框大小之后就认不准」的根源：旧线留在那儿，格子数和框对不上。
-  // 选区换过（取消重画 / 挪 / 缩放 / 转角）：线集合和手填的列/行**一起**作废。
-  // 只作废线集合是不够的——列/行还留着旧数，服务端就照旧数铺线，看起来就是“数量也对不上”。
+  if (S.busy) { scheduleGm(200); return; }
   const _rsig = gmRoiSig();
   if (S.gmGridSig && S.gmGridSig !== _rsig) {
-    S.gmLinesManual = false;
-    if (S.gmLine) { S.gmLines = null; S.gmLinesSig = ''; }
-    S.gmColsManual = false; S.gmRowsManual = false; S.gmCountsSig = '';
-    S.gmLatticeTry = false;
+    S.gmLines = null; S.gmLinesSig = ''; S.gmLinesManual = false;
   }
   S.gmGridSig = _rsig;
-  // 逐线但手上没有线（刚换选区/刚勾选）：这一趟先让服务端按**新选区**算列/行，
-  // 拿到数之后自己铺线并对缝。以前直接 auto_lines，认不出就退回 10×10，线数自然对不上。
-  const needSeed = S.gmLine && !S.gmLines;
-  // 必须走 setBusy：直接改 S.busy 不会刷新「计算」按钮
+  const needSeed = !S.gmLines;
   setBusy(true,
-          needSeed ? T('认刀缝（最慢的一步）…', 'Tracing cuts (slowest step)…') : T('统计格网…', 'Measuring cells…'),
-          [bgBoxText(), S.gmLine ? T('逐线', 'per-line') : T('格网', 'grid'),
-           (S.gmCols && S.gmRows) ? (S.gmCols + '×' + S.gmRows + T(' 列行', ' cols×rows')) : '']
-            .filter(Boolean).join(' · '));
-  setStatus(T(needSeed ? '正在量这块选区的格数…' : '正在铺格…',
-              needSeed ? 'Measuring how many cells fit this region…' : 'Laying out the grid…'));
+          needSeed ? T('识别百格刀缝…', 'Tracing cross-cut lines…') : T('计算标准百格…', 'Computing cross-cut grid…'),
+          [bgBoxText(), T('按标准百格', 'cross-cut')].filter(Boolean).join(' · '));
+  setStatus(T(needSeed ? '正在识别有效百格…' : '正在按刀宽扣缝统计…',
+              needSeed ? 'Detecting complete cross-cut cells…' : 'Computing removal excluding cut width…'));
   const rsig0 = gmRoiSig();
-  const wantC = !S.gmColsManual && S.gmCountsSig !== rsig0;
-  const wantR = !S.gmRowsManual && S.gmCountsSig !== rsig0;
   try {
-    // 框完就自动分色：没有色样，或上次那对是自动分的而框已经挪了 → 重新分一对。
-    // 人自己点过的颜色（samplesManual）永远不动——包括换框。
     if (!S.samples.length || (!S.samplesManual && S.gmAutoSig !== rsig0)) {
       if (await gmAutoSample(true)) S.gmAutoSig = rsig0;
     }
-    // needSeed 时优先让服务端认线（detect_lines5 在 8/9 这类图上才是对的；
-    // 纯格网那条“投影计数”会把 10×10 数成 5×4）。认不出时下面的兜底会按列/行拆一套。
     const g = await post('api/grid', gmBody(extra));
-    // 选区在请求途中被删/移动过 → 这次结果作废（否则删完选区，格网又被旧响应贴回来）
     if (rsig0 !== gmRoiSig()) return;
-    // 逐线模式：优先用自动测量出的真实缝宽（det.w_x）起算；没量到再用格距的 0.22 估算。
+    if (!g.ok) {
+      S.gm = null;
+      const msg = g.reason || T('未识别出完整百格：请把选区框完整盖住划格区后再试',
+                                'No complete cross-cut grid detected — frame the full cross-cut area and try again');
+      if ($('#gmTrace')) $('#gmTrace').textContent = '';
+      if ($('#gmInfo')) $('#gmInfo').textContent = msg;
+      setStatus(msg);
+      draw();
+      return;
+    }
+    S.gm = g; S.lastGm = g;
+    if (g.lines_a) {
+      S.gmLines = { a: g.lines_a.slice(), b: g.lines_b.slice() };
+      S.gmLinesSig = rsig0;
+    }
+    // 初次自动认到刀缝且人还没改过刀宽时，用实测缝宽作为初始刀宽建议值（之后人调 k 不再被覆盖）
     if (!S.lineManual && (S.lineSrc === 'default' || S.lineSrc === 'keep')
-        && g.ok && g.trace && g.trace.w_x > 1.5 && Math.abs(g.trace.w_x - S.line) > 0.5) {
+        && g.trace && g.trace.w_x > 1.5 && Math.abs(g.trace.w_x - S.line) > 0.5) {
       const wInit = Math.max(2, Math.min(60, Math.round(g.trace.w_x)));
       S.line = wInit;
       S.lineAuto = wInit;
       markLineSrc('auto');
       if ($('#rngLine')) $('#rngLine').value = Math.min(25, S.line);
       if ($('#numLine')) $('#numLine').value = S.line;
-      setStatus(T('刀宽按实测缝宽起算 ' + S.line + ' px（刀缝带扣掉的宽度）；偏小会把缝边算成脱落，可在 k 曲线里挑一档',
-        `Blade width starts from the measured cut width, ${S.line} px — pick another row in the k curve if it is too narrow`));
+      setStatus(T('刀宽按实测缝宽起算 ' + S.line + ' px（可在上方滑块调整）',
+                  `Blade width starts from measured cut width ${S.line} px (adjust with slider above)`));
       scheduleGm(30);
       return;
     }
-    if (!g.ok) {
-      S.gm = null;
-      // 逐线模式下自动认线失败：不要让人干瞪眼——立刻按「列/行 + 歪角」拆一套线出来，照样能算
-      if (S.gmLine && !S.gmLines && !S.gmLatticeTry) {
-        S.gmLatticeTry = true;
-        setStatus(T('没认出刀缝，改按格距数格子…', 'Detection failed — counting cells from the pitch instead…'));
-        scheduleGm(30);
-        return;
-      }
-      if (S.gmLine && !S.gmLines && ensureLines()) {
-        S.gmLinesManual = false; S.gmLinesSig = gmRoiSig();
-        setStatus(T('没认出刀缝，已按选区先搭一套线（10×10）：拖一下对准，或用＋/－列行手工增删',
-                    'Detection failed — seeded 10×10 lines from your region; drag into place or add/remove'));
-        scheduleGm(40);
-        return;
-      }
-      const msg = g.reason || T('铺格失败：先在图上框住整片百格，再填列数/行数', 'Grid failed — frame the whole grid first');
-      $('#gmInfo').textContent = msg; setStatus(msg); draw(); return;
-    }
-    S.gm = g; S.lastGm = g;
-    // 注意：认线成功时 g.lines_a 已经有线了，这里**不能**再按 cols/rows 铺一套等分线上去
-    // ——那是把认好的真缝线换成等分线，再一对缝就挤成一团（用户：先勾逐线再画框，线乱成一团）。
-    if (needSeed && g.cols >= 2 && g.rows >= 2 && !(g.lines_a && g.lines_a.length)) {
-      const L0 = gmLinesFromLattice({ cols: g.cols, rows: g.rows, angle: g.angle });
-      if (L0) {
-        S.gmLines = L0; S.gmLinesManual = false; S.gmLinesSig = gmRoiSig();
-        S.gmLinesFromDetect = false;          // 等分兜底出来的，需要靠对缝压到真缝上
-        gmLinesSpanAll();
-        for (const fam of ['a', 'b']) for (const x of (S.gmLines[fam] || [])) x.edge = true;
-        scheduleGm(30);                       // 马上带线再算一遍（顺带各自对到最近的缝）
-        return;
-      }
-    }
-    // 逐线模式：列/行输入框一律跟着**线集**走（线数−1），不让它留着上一套格网的数。
-    // 用户看到「列 10 行 8」但实际是 7×9 条线，就会以为程序算错了——面板必须自洽。
-    if (S.gmLine && g.lines_a) {
-      // 逐线模式没有「认缝」这一步，刀宽会一直停在默认 1 px → 整条缝都算脱落，数偏大。
-      // 这里按格距给一个起点（格距的 0.22，实测这批图刀缝约占 1/4~1/5 格距），只设一次。
-      // 刀宽起点：按当前格距估（格距的 0.22）。只在「人没改过 + 现在这个值还是我估的」时更新，
-      // 否则第一轮用拆线格距估出 2 px 会一直卡在那儿（实测 9 号图 pitch 32×24 却给了 2 px）。
-      if (!S.lineManual && g.pitch_x > 2) {
-        const guess = clamp(Math.round(0.22 * Math.min(g.pitch_x, g.pitch_y || g.pitch_x)), 2, 60);
-        const drift = S.lineAuto ? Math.abs(guess - S.line) / Math.max(1, S.line) : 1;
-        if (S.line <= 1 || (S.lineAuto && drift > 0.35)) {
-          setLine(guess);
-          S.lineAuto = guess;                 // 记住“这个值是估出来的”，人一改就不再动
-          S.lineManual = false;
-          setStatus(T('刀宽按格距先取 ' + guess + ' px（可改）', 'Blade width starts at ' + guess + ' px from the pitch'));
-          scheduleGm(60);
-        }
-      }
-      const nA0 = g.lines_a.length - 1, nB0 = g.lines_b.length - 1;
-      if (nA0 >= 1 && $('#gmCols')) $('#gmCols').value = nA0;
-      if (nB0 >= 1 && $('#gmRows')) $('#gmRows').value = nB0;
-      // 注意：**不能**把这里的值标成“手动”。它是线数派生的，标成手动后换选区也沿用旧数，
-      // 于是新选区永远只有旧的那几行几列（实测：换框后一直停在 5×4 线）。
-      try { updateGmLines(); } catch (_) {}              // 立刻把这行刷成「线 N×M 条 → 格 K 个」
-    }
-    // ── 格数 / 歪角写回输入框（自动认出来的，人改过就不再覆盖）─────────────────
-    let autoNote = '';
     if (g.roles_flipped && !S.samplesManual && S.samples.length >= 2) {
-      // 服务端按「格子内部谁占多数」替我们把漆膜/基材换回来了：本地色样跟着换，
-      // 否则图上的色块/百分比和色样面板对不上。
       S.samples = S.samples.map(s => ({ rgb: s.rgb,
         role: s.role === 'coat' ? 'sub' : (s.role === 'sub' ? 'coat' : s.role) }));
       try { syncSampleUI(); } catch (_) {}
-      autoNote = T('漆膜/基材已按格内面积对调（刀缝露白面积大时“面积大=漆膜”会判反）',
-                   'Coating/substrate swapped by in-cell area (a wide exposed cut can invert the area rule)');
     }
-    if (g.counts_est && (wantC || wantR)) {
-      // 逐轴写回：只改没被手改过的那一边（用户只改行时，列照样跟着自动认）
-      if (wantC) $('#gmCols').value = g.cols;
-      if (wantR) $('#gmRows').value = g.rows;
-      S.gmCountsSig = rsig0; updateGmLines();
-      const which = (wantC && wantR) ? `${g.cols}×${g.rows}` : (wantC ? T('列 ' + g.cols, 'cols ' + g.cols) : T('行 ' + g.rows, 'rows ' + g.rows));
-      const weak = (g.counts_est.conf !== 'trace');
-      autoNote += (autoNote ? '　·　' : '') + (weak
-        ? T(`格数按格距算到 ${which}（${Math.round(g.pitch_x)}×${Math.round(g.pitch_y)} px，刀缝没认全）；不对就改，改了就按你的`,
-            `Cells from the measured pitch: ${which} (${Math.round(g.pitch_x)}×${Math.round(g.pitch_y)} px; cuts not fully traced) — edit if wrong`)
-        : T(`格数自动认到 ${which}（格距 ${Math.round(g.pitch_x)}×${Math.round(g.pitch_y)} px）；不对就改，改了就按你的，重新框选才会再认`,
-            `Cells auto-counted as ${which} (pitch ${Math.round(g.pitch_x)}×${Math.round(g.pitch_y)} px); edit if wrong — yours stays until you frame again`));
-    } else if ((wantC || wantR) && !g.counts_est) {
-      autoNote += (autoNote ? '　·　' : '') + T(`格数没认出来（周期不规整），先按 ${g.cols}×${g.rows} 铺；不对就把框收紧一点或改数字`,
-                   `Could not count cells (irregular pitch) — using ${g.cols}×${g.rows}; tighten the frame or edit the numbers`);
-    }
-    if (!S.gmAngManual && typeof g.angle === 'number' && $('#gmAng') && Math.abs(g.angle - (+$('#gmAng').value || 0)) > 0.05) {
-      $('#gmAng').value = g.angle;
-      autoNote += (autoNote ? '　·　' : '') + T(`歪角自动估到 ${g.angle}°`, `Tilt auto-estimated at ${g.angle}°`);
-    } else if (!S.gmAngManual && g.angle_est != null && Math.abs(g.angle_est) < 0.2) {
-      // 估出来就是正的：也要说一句，否则用户以为「定角没生效」
-      autoNote += (autoNote ? '　·　' : '') + T('歪角估到 0°（格阵是正的，不用转）',
-        'Tilt estimated 0° — the grid is already square');
-    }
-    // 刀宽还是没给（1 px = 新图默认）：刀缝带整条算成脱落，数一定偏大，得说清楚
-    if (S.line <= 1 && !S.lineManual) {
-      autoNote += (autoNote ? '　·　' : '') + T('刀宽还没量到，现在按 1 px 算，数会偏大——到量尺页量一条刀缝，或点下面 k 曲线挑一档',
-        'No blade width measured yet (using 1 px), so numbers run high — measure a cut on the ruler tab, or pick a row in the k curve');
-    }
-    if (S.gmOff.dx.length !== Math.max(0, g.cols - 1) || S.gmOff.dy.length !== Math.max(0, g.rows - 1)) {
-      S.gmOff.dx = new Array(Math.max(0, g.cols - 1)).fill(0);
-      S.gmOff.dy = new Array(Math.max(0, g.rows - 1)).fill(0);
-    }
-    // 服务端回传的是「相对理想等分的总偏移」，吸附过之后必须同步回来，否则下次拖线会叠错
-    if (g.line_dx) S.gmOff.dx = g.line_dx.slice();
-    if (g.line_dy) S.gmOff.dy = g.line_dy.slice();
-    if (g.lines_a && S.gmLine) {
-      // 服务端回来后按「最接近的那根」配回去，把 added/edge 这些标记保住
-      // （直接换掉会把标记丢掉 → 「－列」找不到刚加的那根；按索引抄又会错位，
-      //   因为服务端会按 rho 重排，转过角度之后顺序就变了，实测角度会被“回滚”）。
-      const _rebuild = (ours, src) => src.map(R => {
-        let bi = -1, bd = 1e9;
-        (ours || []).forEach((L, i) => {
-          const d = Math.abs(L.rho - R.rho) + Math.abs(L.ang - R.ang) * 2;
-          if (d < bd) { bd = d; bi = i; }
-        });
-        const base = (bi >= 0 && bd < 12) ? ours[bi] : {};
-        return Object.assign({}, base, {
-          ang: R.ang, rho: R.rho,
-          p0: R.p0 ? [R.p0[0], R.p0[1]] : base.p0,
-          p1: R.p1 ? [R.p1[0], R.p1[1]] : base.p1,
-        });
-      });
-      S.gmLines = {
-        a: _rebuild(S.gmLines && S.gmLines.a, g.lines_a),
-        b: _rebuild(S.gmLines && S.gmLines.b, g.lines_b),
-      };
-      for (const fam of ['a', 'b']) for (const L of S.gmLines[fam]) delete L.edge;   // 对过就别再对，免得越吸越偏
-      // 这批线是「认出来的」还是「按列行等分出来的」——决定以后要不要再对缝
-      S.gmLinesFromDetect = !!(needSeed && g.lines_a && g.lines_a.length);
-      gmLinesSpanAll();                                  // 端点按当前选区框铺好，把手才有地方站
-      if (!S.gmLinesManual) S.gmLinesSig = gmRoiSig();   // 只有自动/拆出来的线才跟框绑定
-    } else if (!S.gmLine) S.gmLines = null;
-    // 有线被丢掉（两线太近、或线跑到选区外）要说出来，不然只看到格子数少、不知道为什么
-    if (S.gmLine && g.cells_dropped > 0) {
-      const tail = T('（有 ' + g.cells_dropped + ' 格被丢掉：线跑到选区外，或两根线贴太近）',
-                     ' (' + g.cells_dropped + ' cells dropped: lines outside the region or too close together)');
-      $('#gmInfo').textContent = ($('#gmInfo').textContent || '') + tail;
-    }
-    S.gmSnap = !!(extra && extra.snap);          // 记录里存“这次是不是对过线”，重开时照原样复原
     if (g.overlay_url) loadOverlay(g.overlay_url);
     if (S.gmAuto) g.auto_samples = true;
-    S.gmPitch = $('#gmPitch') ? (+$('#gmPitch').value || 0) : 0;   // 格距( mm )输入已撤，面积一律 px²
-    $('#gmInfo').textContent = gmSummary(g) + (autoNote ? '　·　' + autoNote : '');
-    // 逐线模式：把「认到几条线 / 几格 / 丢了几格 / 实际刀宽」固定写出来。
-    // 用户原话：「就没见过哪里有丢几格认出几条线这几个字」——只在状态栏说一遍是不够的，会被下一条消息盖掉。
-    let lineNote = '';
-    if (S.gmLine && g.lines_a) {
-      const nA = g.lines_a.length, nB = g.lines_b.length;
-      const nC = (g.cells || []).length;
-      const drop = g.cells_dropped ? T(' · 丢 ' + g.cells_dropped + ' 格', ' · ' + g.cells_dropped + ' dropped') : '';
-      const kw = g.k_used ? T(' · 刀宽 ' + g.k_used, ' · blade ' + g.k_used) : '';
-      lineNote = T(`线 ${nA}×${nB} 条 · 格 ${nC} 个${drop}${kw}`,
-                   `${nA}×${nB} lines · ${nC} cells${drop}${kw}`);
+    S.gmPitch = 0;
+    const nC = (g.cells || []).length;
+    const nA = g.lines_a ? g.lines_a.length : (g.cols + 1);
+    const nB = g.lines_b ? g.lines_b.length : (g.rows + 1);
+    if ($('#gmTrace')) {
+      $('#gmTrace').textContent = T(
+        `识别 ${nA}×${nB} 条刀缝 → 有效完整格 ${nC} 个 · 实扣刀宽 ${Math.round(g.k)} px（仅统计闭合百格内，线外边缘不计入）`,
+        `Detected ${nA}×${nB} cuts → ${nC} complete cells · blade width ${Math.round(g.k)} px (outer margins excluded)`
+      );
     }
+    if ($('#gmInfo')) $('#gmInfo').textContent = gmSummary(g);
     if (S.exmode === 'grid') { try { setGridCard(g); } catch (_) {} }
-    // 用 shift_*（最终位置比等分挪了多少）提示；line_* 现在只回显用户自己的拖拽量
-    const snapD = [].concat(g.shift_dx || g.line_dx || [], g.shift_dy || g.line_dy || []).map(Math.abs);
-    const snapMax = snapD.length ? Math.max(...snapD) : 0;
-    const tr = g.trace || null;
-    const trOk = tr && (tr.used_x || tr.used_y);
-    const trNote = tr
-      ? (trOk
-        ? T(`刀缝追踪：竖 ${tr.n_x || 0} 条 / 横 ${tr.n_y || 0} 条（间距 ${Math.round(tr.pitch_x || 0)}×${Math.round(tr.pitch_y || 0)} px）`,
-            `Seams traced: ${tr.n_x || 0} vertical / ${tr.n_y || 0} horizontal (pitch ${Math.round(tr.pitch_x || 0)}×${Math.round(tr.pitch_y || 0)} px)`)
-        : T(`没认全刀缝（竖 ${tr.n_x || 0}/${S.gm.cols + 1}、横 ${tr.n_y || 0}/${S.gm.rows + 1}）→ 这一版先按等分铺`
-            // 只在“几乎认全、只差一两条”时提示格数可能填错了；只认出 4 条那种是彻底没认出来，别误导
-            + ((tr.n_x >= S.gm.cols - 1 && tr.n_x !== S.gm.cols + 1) ? `｜竖着认到 ${tr.n_x} 条缝，按它算应是 ${tr.n_x - 1} 列` : '')
-            + ((tr.n_y >= S.gm.rows - 1 && tr.n_y !== S.gm.rows + 1) ? `、横着 ${tr.n_y} 条 → ${tr.n_y - 1} 行` : ''),
-            `Could not trace all cuts (${tr.n_x || 0}/${S.gm.cols + 1} and ${tr.n_y || 0}/${S.gm.rows + 1}) — fell back to even division`))
-      : '';
-    // 刀宽比实测缝宽小太多时提醒：缝里露白的部分会被算进“格内脱落”（这张二值化图实测缝宽 24px，
-    // 填 3px 会把大半个缝算成脱落，读数虚高）
-    let wNote = '';
-    if (tr && tr.w_x && S.gm && S.line > 0 && S.line < 0.6 * tr.w_x) {
-      wNote = T(`｜刀缝实测宽 ${Math.round(tr.w_x)} px，你现在填 ${S.line} px，缝里露白的部分会被算成脱落`,
-                ` | detected cut width ${Math.round(tr.w_x)} px vs your ${S.line} px`);
-    }
-    if (lineNote || trNote || wNote) {
-      $('#gmTrace').textContent = [lineNote, trNote + wNote].filter(Boolean).join('　·　');
-    }
-    setStatus((extra && extra.snap)
-      ? (snapMax >= 1
-        ? T('对线完成：线最多挪了 ' + snapMax.toFixed(1) + ' px；挪太多说明格数/框位不对',
-            'Snapped — largest line shift ' + snapMax.toFixed(1) + ' px')
-        : T('对线完成：线本来就贴住了，没挪（数字不变是对的）',
-            'Snapped — nothing moved, the lines were already on the cuts'))
-      : (trOk ? trNote : T('格网已铺好：橙带=你设的刀宽（扣掉不算），逐格是剩余漆膜；线不齐可直接拖那一根',
-          'Grid laid out — orange = the blade width you excluded')));
+    bgDone(T(`${nC} 格 · 脱落 ${fmt((g.total || {}).pct, 2)}%`, `${nC} cells · ${fmt((g.total || {}).pct, 2)}%`), false);
+    setStatus(T(`按标准百格：有效完整格 ${nC} 个，刀宽 ${Math.round(g.k)} px，脱落 ${fmt((g.total || {}).pct, 2)}%`,
+                `Standard cross-cut: ${nC} complete cells, blade ${Math.round(g.k)} px, removal ${fmt((g.total || {}).pct, 2)}%`));
     draw();
-    // 格网判法下 k 曲线**不自动扫**：刀宽是用户自己给的参数，自动扫一遍既慢（4 秒）又容易被当成
-    // “程序自己定了刀宽”。要看得点面板上那行「扫一遍 k」。
     try { updateKneeHint(); } catch (_) {}
   } catch (e) {
     setStatus(String(e.message || e));
@@ -2248,6 +1923,7 @@ function goRulerTab() {
 
 function renderKnee() {
   const el = $('#kneeInfo'); if (!el) return;
+  if (S.exmode === 'grid') { el.innerHTML = ''; try { renderKneeWarn(); } catch (_) {} return; }
   if (S.exmode === 'width') {
     // 按露底分布：不铺整张表，但必须说清「扫了没有 / 定出没有」——否则用户看到 k=1 会以为算出来了
     const ok = S.knee && S.knee.rows && S.knee.rows.length && S.knee.rule === 'area';
@@ -2321,17 +1997,9 @@ function renderKnee() {
 /* 没有 k 曲线时给一句话，别让面板空着让人以为功能没了 */
 function updateKneeHint() {
   const el = $('#kneeInfo'); if (!el) return;
+  if (S.exmode === 'grid') { el.innerHTML = ''; try { renderKneeWarn(); } catch (_) {} return; }
   if (S.knee && S.knee.rows && S.knee.rows.length) { renderKnee(); return; }
   if (S.exmode === 'width') { renderKnee(); return; }             // 按露底分布：统一由 renderKnee 出一句“扫没扫/定没定”
-  if (S.exmode === 'grid') {
-    // 格网判法下 k 就是刀宽：不主动扫，给一行可点的入口（用户点了才花那 4 秒）
-    el.innerHTML = '<a href="#" id="kneeScanLink" style="opacity:.8">'
-      + T('k 曲线（= 刀宽）：点这里扫一遍 k=1…16（约 4 秒）', 'k curve (= blade width): click to scan k=1…16 (~4 s)')
-      + '</a>';
-    const a = $('#kneeScanLink');
-    if (a) a.onclick = ev => { ev.preventDefault(); ensureKnee(true).catch(() => {}); };
-    return;
-  }
   el.innerHTML = '<span style="opacity:.65">'
     + T('k 曲线：框好选区、吸完两个颜色（或打开已有记录）就会自动扫一次（约 4 秒）；'
       + '这里会列出 k=1…16 的块数和露底，点任意一档可直接用它。',
@@ -3413,12 +3081,12 @@ $('#chkRoiNative').onchange = e => setRoiNative(e.target.checked);
 const EXMODE_TXT = {
   auto_blk: '自动扫 k=1…16，按块数回落取刀缝宽；可点下表任意档。',
   width: '按露底厚度给出建议阈值，可直接拖动上方滑块调整。',
-  grid: '框完自动分色并认两族刀缝（支持斜交/透视/不等距），可在图上拖中点平移、拖两端转角度。'
+  grid: '自动识别完整百格格子并统计（形成不了格子的线外边缘不计入）；仅用上方「忽略细线宽度」扣除小刀划缝，崩边计入脱落。'
 };
 const EXMODE_TXT_EN = {
   auto_blk: 'Scans k=1…16 by block-count drop; click any row below to override.',
   width: 'Suggests threshold from bare-area thickness; adjust with the slider above.',
-  grid: 'Auto-samples and traces both cut families (oblique & uneven OK); drag midpoint to move, ends to rotate.'
+  grid: 'Auto-detects complete cross-cut cells (outer incomplete margins excluded); excludes cut width k above and counts edge flaking as removal.'
 };
 function exmodeTxt(v) { return I18N.lang === 'en' ? (EXMODE_TXT_EN[v] || '') : (EXMODE_TXT[v] || ''); }
 const RETIRED_MODES = { auto: 1, shape: 1, local: 1 };
@@ -3453,10 +3121,9 @@ function setExmode(v) {
   else if (v === 'width') setStatus(T('按露底分布：沿用当前 ' + S.line + ' px（手改标记已清；切回按块数回落会重新按判法定 k）',
         `By bare distribution: keeping ${S.line} px (the manual flag is cleared; switching back to block count re-derives k)`));
   else if (v === 'grid') {
-    S.knee = null;                                       // 换判据了，上一条判法的曲线不能留着（格网下 k=刀宽，重新扫）
-    // 半自动：框选由人做，认缝/分色/铺格/统计由程序做完；列/行/刀宽留给人数值微调
-    setStatus(T('按刀缝格网：在图上框住整片百格就自动跑完（列/行在上面，刀宽=量尺页的「忽略细线宽度」）',
-      'By cut grid: just frame the whole grid — tracing, colouring and statistics run automatically'));
+    S.knee = null;
+    setStatus(T('按标准百格：在图上框住划格区自动识别完整格子，上方滑块调整刀宽 k',
+      'By standard cross-cut: frame the grid to detect complete cells; adjust blade width k above'));
     scheduleGm(300);
   }
   S.blocks = null;
@@ -3906,22 +3573,16 @@ async function openRecord(rid) {
       S.gmOff = { ox: S.gmRec.ox || 0, oy: S.gmRec.oy || 0,
                   dx: (S.gmRec.line_dx || []).slice(), dy: (S.gmRec.line_dy || []).slice() };
       S.gmSnap = !!S.gmRec.snap;
-      // 统一逐线几何还原：如果老记录存了 cols/rows 且无 lines，保持 S.gmLine=true 让后端转换
+      // 统一逐线几何还原：历史记录若有 lines 则沿用，否则清零由程序重新识别
       if ('line_mode' in S.gmRec) {
         S.gmLine = true;
-        if ($('#chkLine')) $('#chkLine').checked = true;
         S.gmLines = (S.gmRec.lines && S.gmRec.lines.a && S.gmRec.lines.b)
           ? { a: S.gmRec.lines.a.slice(), b: S.gmRec.lines.b.slice() } : null;
-        S.gmLinesManual = !!S.gmLines;
-        S.gmLinesSig = gmRoiSig();
-        if (S.gmLines) gmLinesSpanAll();
       } else {
         S.gmLine = true;
         S.gmLines = null;
       }
-      // 记录里存的列/行/歪角是当时的人工值：标成手改，别让自动认格数/自动定角把它覆盖掉
-      S.gmColsManual = true; S.gmRowsManual = true; S.gmAngManual = true;
-      updateGmLines();
+      S.gmColsManual = false; S.gmRowsManual = false; S.gmAngManual = false;
     }
     $('#fileName').textContent = S.name;
     $('#drop').classList.add('hide');
@@ -4320,18 +3981,8 @@ function gmLinesFromLattice(opt) {
    逐线关着的时候点了也不动（格网判法自己认刀缝），所以直接禁用——
    能按却没用＝用户以为坏了。 */
 function syncLineGate() {
-  const on = true;
   S.gmLine = true;
-  ['#btnLineAuto', '#btnLineSnap', '#btnLineAddX', '#btnLineDelX', '#btnLineAddY', '#btnLineDelY']
-    .forEach(sel => { const el = $(sel); if (el) el.disabled = !on; });
-  const ops = $('#lineOps');
-  if (ops) ops.hidden = !on;
 }
-if ($('#chkLine')) $('#chkLine').onchange = e => {
-  S.gmLine = true;
-  e.target.checked = true;
-  syncLineGate();
-};
 
 /* 逐线模式的「增删线」：不依赖认线准不准。
    加线插在**最宽的那段**中间（间距不等时这才合理），删线删离框中心最近的那根。
@@ -4483,20 +4134,17 @@ function lineDelete(fam) {
   setStatus(T('删掉一根，还剩 ' + arr.length + ' 根', arr.length + ' lines left'));
   runModelGrid();
 }
-$('#btnLineAuto').onclick = async () => {
-  // 认线要连歪角一起重估：存下来的旧歪角会让拆线整片转错，认出来自然不对
+if ($('#btnLineAuto')) $('#btnLineAuto').onclick = async () => {
   S.gmAngManual = false;
-  S.gmLines = null; S.gmLinesManual = false; S.gmLinesSig = '';   // 清掉手上的线，让服务端自己认
+  S.gmLines = null; S.gmLinesManual = false; S.gmLinesSig = '';
   setStatus(T('正在认线…', 'Detecting cuts…'));
   await runModelGrid();
-  if (!S.gmLines) setStatus(T('这组线没认出来，用下面的「＋列/－列/＋行/－行」手工搭一套',
-                              'Detection failed — build the lines with +col/-col/+row/-row'));
 };
 if ($('#btnLineSnap')) $('#btnLineSnap').onclick = () => lineSnapAll(false);
-$('#btnLineAddX').onclick = () => lineInsert('a');
-$('#btnLineDelX').onclick = () => lineDelete('a');
-$('#btnLineAddY').onclick = () => lineInsert('b');
-$('#btnLineDelY').onclick = () => lineDelete('b');
+if ($('#btnLineAddX')) $('#btnLineAddX').onclick = () => lineInsert('a');
+if ($('#btnLineDelX')) $('#btnLineDelX').onclick = () => lineDelete('a');
+if ($('#btnLineAddY')) $('#btnLineAddY').onclick = () => lineInsert('b');
+if ($('#btnLineDelY')) $('#btnLineDelY').onclick = () => lineDelete('b');
 
 $('#rngLine').oninput = e => setLine(e.target.value);
 $('#numLine').onchange = e => setLine(e.target.value);

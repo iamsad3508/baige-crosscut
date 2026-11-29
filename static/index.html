@@ -8,7 +8,7 @@
 </head>
 <body>
 <div class="topbar">
-  <div class="brand"><span data-i18n="brand.name">百格分析</span><small>ASTM D3359 · ISO 2409</small><small id="verTag" title="页面版本：跟服务端不一致说明浏览器用了缓存" style="margin-left:6px;opacity:.7">v2.82</small></div>
+  <div class="brand"><span data-i18n="brand.name">百格分析</span><small>ASTM D3359 · ISO 2409</small><small id="verTag" title="页面版本：跟服务端不一致说明浏览器用了缓存" style="margin-left:6px;opacity:.7">v2.83</small></div>
   <button id="btnOpen" data-i18n="btn.open">打开图片</button>
   <input id="fileInput" type="file" accept="image/*,.dng,.DNG,.raw,.cr2,.nef,.arw" hidden>
   <button id="btnCalc" class="primary" data-i18n="btn.calc">▶ 计算</button>
@@ -181,40 +181,16 @@
         <div class="row tight">
           <label class="muted" for="selExmode" style="flex:0 0 auto" data-i18n="line.mode">刀缝判法</label>
           <select id="selExmode" style="flex:1 1 auto" data-i18n-tip="mode.tip"
-                  title="按块数回落：自动扫 k；按露底分布：按厚度分布；按刀缝格网：百格法（自动认斜交与不等距）">
+                  title="按块数回落：自动扫 k；按露底分布：按厚度分布；按标准百格：自动识别完整百格并按上方刀缝阈值扣刀缝（崩边计入脱落）">
             <option value="auto_blk" data-i18n="mode.auto">按块数回落</option>
             <option value="width" data-i18n="mode.width">按露底分布</option>
-            <option value="grid" data-i18n="mode.grid">按刀缝格网（百格）</option>
+            <option value="grid" data-i18n="mode.grid">按标准百格</option>
           </select>
         </div>
         <div class="muted" id="exmodeInfo" style="margin-top:4px;font-size:11px"></div>
         <div class="muted" id="kneeInfo" style="margin-top:4px"></div>
       <div id="gmWrap" hidden style="border-top:1px solid var(--line);padding-top:8px;margin-top:8px">
-        <div class="row tight" style="justify-content:space-between">
-          <h4 style="margin:0" data-i18n="gm.h">刀缝格网（百格）</h4>
-          <label class="chk" title="在每格里显示剩余漆膜百分比和面积"><input type="checkbox" id="chkGmArea"> <span data-i18n="gm.area">每格</span></label>
-        </div>
-        <div class="row tight" style="flex-wrap:wrap;row-gap:6px;margin-top:6px">
-          <span class="lab" data-i18n="gm.tpl" style="min-width:auto">铺线</span>
-          <button id="btnTpl5" type="button" data-i18n="gm.tpl5" title="按 6 刃百格刀（5×5 格 = 6×6 条线）在选区铺初值">5×5 (6刃)</button>
-          <button id="btnTpl10" type="button" data-i18n="gm.tpl10" title="按 11 刃百格刀（10×10 格 = 11×11 条线）在选区铺初值">10×10 (11刃)</button>
-          <span style="display:inline-flex;align-items:center;gap:3px">
-            <input id="gmCols" type="number" min="2" max="40" value="9" style="width:44px" title="列（格）">
-            <span class="muted">×</span>
-            <input id="gmRows" type="number" min="2" max="40" value="7" style="width:44px" title="行（格）">
-            <button id="btnTplCR" type="button" data-i18n="gm.tplcr" title="按左侧列×行铺等分初值">铺</button>
-          </span>
-        </div>
-        <div class="muted" id="gmLines" style="font-size:11px;margin-top:3px"></div>
-        <div class="row tight" style="flex-wrap:wrap;row-gap:6px;margin-top:6px">
-          <button id="btnLineAuto" title="重新自动识别选区里的两族刀缝（含斜交/透视）" data-i18n="gm.autoline">认一次线</button>
-          <button id="btnLineSnap" data-i18n="gm.snap" title="线数不动，把每根线吸到附近最近的刀缝上">自动对线</button>
-          <button id="btnLineAddX" title="在最宽的那一列中间插一根竖线">＋列</button>
-          <button id="btnLineDelX" title="删掉最后加的那根或中心附近的竖线">－列</button>
-          <button id="btnLineAddY" title="在最宽的那一行中间插一根横线">＋行</button>
-          <button id="btnLineDelY" title="删掉最后加的那根或中心附近的横线">－行</button>
-        </div>
-        <div class="muted" id="gmTrace" style="margin-top:6px;font-size:11px"></div>
+        <div class="muted" id="gmTrace" style="font-size:11px"></div>
         <div class="muted" id="gmInfo" style="margin-top:4px"></div>
       </div><!-- /#gmWrap -->
       </div>
@@ -265,8 +241,8 @@
     </div>
   </aside>
 </main>
-<script src="i18n.js?v=321"></script>
-<script src="app.js?v=321"></script>
+<script src="i18n.js?v=322"></script>
+<script src="app.js?v=322"></script>
 <!-- 后台在算什么：左下角常驻，带秒数（用户看不到这个就会以为挂掉了）。
      放在提示条上方 52px，别压 #hint（bottom:12px 高 31px）。 -->
 <style>
