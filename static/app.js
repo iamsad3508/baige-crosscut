@@ -516,9 +516,20 @@ function setGridCard(g) {
   if (pc) pc.textContent = `${pct.toFixed(2)}% ${T('脱落（按标准百格）', 'removal (standard cross-cut)')}`;
   const box = $('#resCardRows');
   if (box) {
-    box.innerHTML = `<div class="rrow"><span>${g.cols}×${g.rows} (${(g.cells || []).length}${T('格', ' cells')})</span><span>${pct.toFixed(2)}%</span>`
-      + `<span class="rg ${gcls(grd)}">${grd}</span></div>`;
+    const rows = S.rois.map((_, i) =>
+      `<div class="rrow"><span>R${i + 1} (${g.cols}×${g.rows}, ${(g.cells || []).length}${T('格', ' cells')})</span><span>${pct.toFixed(2)}%</span>`
+      + `<span class="rg ${gcls(grd)}">${grd}</span></div>`);
+    if (S.rois.length > 1) {
+      rows.push(`<div class="rrow" style="border-top:1px dashed var(--line);margin-top:3px;padding-top:3px">`
+        + `<span>${window.t('res.total')}</span><span>${pct.toFixed(2)}%</span>`
+        + `<span class="rg ${gcls(grd)}">${grd}</span></div>`);
+    } else if (!rows.length) {
+      rows.push(`<div class="rrow"><span>${g.cols}×${g.rows} (${(g.cells || []).length}${T('格', ' cells')})</span><span>${pct.toFixed(2)}%</span>`
+        + `<span class="rg ${gcls(grd)}">${grd}</span></div>`);
+    }
+    box.innerHTML = rows.join('');
   }
+  try { refreshRoiList(); } catch (_) {}
 }
 
 async function runModelGrid(extra) {
@@ -859,14 +870,13 @@ function drawRois() {
     const bb = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
     boxes.push(bb);
     let t = 'R' + (i + 1);
-    if (S.rows && S.rows.length === S.rois.length) {
+    if (S.exmode === 'grid' && S.gm && S.gm.total && S.gm.total.pct != null && S.gm.box) {
+      // 标准百格判法只认 S.gm 的最新算结果（S.rows 可能残留之前其他判法的值，决不能在 grid 下抢先显示）
+      t += '  ' + fmt(S.gm.total.pct, 2) + '%  ' + (S.gm.grade || '');
+      if (Math.abs(S.gm.angle || 0) > 0.5) t += '  ' + (S.gm.angle > 0 ? '+' : '') + Math.round(S.gm.angle) + '°';
+    } else if (S.exmode !== 'grid' && S.rows && S.rows.length === S.rois.length) {
       t += '  ' + fmt(S.rows[i].pct, 1) + '%  ' + S.rows[i].astm;
       if (Math.abs(r.ang) > 0.5) t += '  ' + (r.ang > 0 ? '+' : '') + Math.round(r.ang) + '°';
-    } else if (S.exmode === 'grid' && S.gm && S.gm.total && S.gm.total.pct != null
-               && S.rois.length === 1 && S.gm.box) {
-      // 格网判法不跑像素分析，S.rows 是空的 → 用格网的合计填这一行（只有一个选区时才对得上）
-      t += '  ' + fmt(S.gm.total.pct, 1) + '%  ' + (S.gm.grade || '');
-      if (Math.abs(S.gm.angle || 0) > 0.5) t += '  ' + (S.gm.angle > 0 ? '+' : '') + Math.round(S.gm.angle) + '°';
     }
     texts.push(t);
   });
@@ -2828,7 +2838,9 @@ function refreshRoiList() {
   }
   box.innerHTML = '';
   S.rois.forEach((r, i) => {
-    const st = (S.rows && S.rows.length === S.rois.length) ? S.rows[i] : null;
+    const st = (S.exmode === 'grid')
+      ? (S.gm && S.gm.total && S.gm.total.pct != null ? { pct: S.gm.total.pct, astm: S.gm.grade || '—' } : null)
+      : ((S.rows && S.rows.length === S.rois.length) ? S.rows[i] : null);
     const el = document.createElement('div');
     el.className = 'roiitem' + (i === S.sel ? ' on' : '');
     el.innerHTML = `<span class="nm">R${i + 1}</span>
@@ -3127,12 +3139,16 @@ function setExmode(v) {
     scheduleGm(300);
   }
   S.blocks = null;
-  // 判法=格网：只跑格网（认缝/铺格/统计），不跑像素分析——否则切过去会莫名其妙扫一遍 k、
-  // 顺带跑「按块数回落」，用户看到的就是“选了第三种还在算原来的东西”。
   if (S.exmode === 'grid') {
+    S.rows = null; S.total = null; S.autoRows = null; S.autoTotal = null;
+    try { refreshRoiList(); } catch (_) {}
     try { renderKnee(); } catch (_) {}
     scheduleGm(300);
-  } else if (S.id && S.samples.length >= 2 && S.rois.length) analyze();
+  } else {
+    S.gm = null;
+    try { refreshRoiList(); } catch (_) {}
+    if (S.id && S.samples.length >= 2 && S.rois.length) analyze();
+  }
 }
 $('#selExmode').onchange = e => setExmode(e.target.value);
 
