@@ -399,7 +399,7 @@ function gmBody(extra) {
   return sanNums(Object.assign({
     // 标准百格一律用 full（= 画布 wire 图）并由服务端自动认线（不允许拿选区框边强行充当格子边）
     id: S.id, res: 'full', rois: S.rois.map(r => ({ box: r.box, ang: r.ang })),
-    samples: S.samples.map(x => ({ rgb: x.rgb, role: x.role })),
+    samples: S.samples.map(x => ({ rgb: x.rgb, role: x.role, manual: !!x.manual })),
     tol: S.tol, purity: S.purity, line_px: S.line, mode: S.exmode,
     loc_tile: 64, loc_factor: 1.6, roi_native: S.roiNative,
     model: false,
@@ -649,7 +649,7 @@ async function runGrid() {
   try {
     const g = await post('api/grid', {
       id: S.id, res: S.res, rois: S.rois.map(r => ({ box: r.box, ang: r.ang })),
-      samples: S.samples.map(x => ({ rgb: x.rgb, role: x.role })),
+      samples: S.samples.map(x => ({ rgb: x.rgb, role: x.role, manual: !!x.manual })),
       tol: S.tol, purity: S.purity, line_px: S.line, mode: S.exmode,
       loc_tile: 64, loc_factor: 1.6, roi_native: S.roiNative, inset: 0,
     });
@@ -1821,7 +1821,7 @@ function payload() {
   return {
     id: S.id, res: S.res,
     rois: S.rois.map(r => ({ box: r.box, ang: r.ang || 0 })),
-    samples: S.samples.map(s => ({ rgb: s.rgb, role: s.role })),
+    samples: S.samples.map(s => ({ rgb: s.rgb, role: s.role, manual: !!s.manual })),
     tol: S.tol, purity: S.purity, line_px: S.line, mode: srvMode(),
     want_hist: true, detail: S.detail, overlay: true,
     ruler_hist: S.rulerHist, ruler_full: S.rulerFull,
@@ -2261,10 +2261,10 @@ function renderDiag() {
   const rows = [
     [T('判级余量', 'Grade margin'), marginText(v1.pct)],
     [T('已剔除', 'Excluded'), v1.groove_px > 0
-      ? T(`${v1.groove_px} px（占统计面积 ${fmt(v1.groove_share, 2)}%，刀缝宽度 ${S.line}）`,
-          `${v1.groove_px} px (${fmt(v1.groove_share, 2)}% of the counted area, cut width ${S.line})`)
-      : T(`0 px（刀缝宽度 = ${S.line}，没有剔除任何刀缝）`,
-          `0 px (cut width = ${S.line}, nothing excluded)`)],
+      ? T(`${areaTxt(v1.groove_px)}（占统计面积 ${fmt(v1.groove_share, 2)}%，刀缝宽度 ${lenShort(S.line)}）`,
+          `${areaTxt(v1.groove_px)} (${fmt(v1.groove_share, 2)}% of the counted area, cut width ${lenShort(S.line)})`)
+      : T(`0 px²（刀缝宽度 ${lenShort(S.line)}，没有剔除任何刀缝）`,
+          `0 px² (cut width ${lenShort(S.line)}, nothing excluded)`)],
     [T('未分类', 'Unclassified'), `${fmt(v1.unassigned_pct, 2)}%`],
   ];
   dg.innerHTML = rows.map(([k, v]) => `<div class="diagrow"><span class="dk">${k}</span><span>${v}</span></div>`).join('');
@@ -2621,7 +2621,7 @@ async function pickAt(ex, ey) {
   try {
     const r = await post('api/pick', {
       id: S.id, res: S.res, x: p.x, y: p.y,
-      samples: S.samples.map(s => ({ rgb: s.rgb, role: s.role })),
+      samples: S.samples.map(s => ({ rgb: s.rgb, role: s.role, manual: !!s.manual })),
     });
     if (!r.ok) { setStatus(r.reason); return; }
     S.samples = r.samples;
@@ -2663,7 +2663,9 @@ async function measureGroove(a, b) {
     const wFullA = r.full_analysis || r.width_analysis;
     if (r.reliable) {
       // 刀缝只写在画布上（右侧面板不显示），6 秒后跟着线一起淡出
-      S.grooveLab = { text: T(`刀缝 ${fmt(wFullA, 1)} px`, `cut ${fmt(wFullA, 1)} px`),
+      const mmg = mmTxt(wFullA, 2);
+      S.grooveLab = { text: T(mmg ? `刀缝 ${mmg}（${fmt(wFullA, 1)} px）` : `刀缝 ${fmt(wFullA, 1)} px`,
+                             mmg ? `cut ${mmg} (${fmt(wFullA, 1)} px)` : `cut ${fmt(wFullA, 1)} px`),
                       a: [a.x, a.y], b: [b.x, b.y] };
     } else {
       S.grooveLab = null;
@@ -2824,6 +2826,37 @@ function calibLenMm() {
   return u === 'cm' ? v * 10 : v;
 }
 
+/* 标定过的 mm 换算：wire px（= 分析图 px，画布和结果栏都用这一套）→ mm */
+function mmPerPx() {
+  const c = S.calib;
+  return (c && c.px_per_mm > 0) ? 1 / c.px_per_mm : 0;
+}
+
+function mmTxt(px, digits) {
+  const m = mmPerPx();
+  if (!(m > 0) || !isFinite(px)) return '';
+  return fmt(px * m, digits == null ? 2 : digits) + ' mm';
+}
+
+/* 长度：标定过就 mm 为主、px 括号里带着；没标定就只给 px */
+function lenTxt(px, digits) {
+  const m = mmTxt(px, digits);
+  return m ? `${m}（${fmt(px, 1)} px）` : `${fmt(px, 1)} px`;
+}
+
+/* 紧凑长度（括号里用，避免括号套括号）：有标定给 mm，没有就给 px */
+function lenShort(px, digits) {
+  const m = mmTxt(px, digits);
+  return m || `${fmt(px, 1)} px`;
+}
+
+/* 面积：px² → mm²（同一标定换算，别把 px² 当长度乘） */
+function areaTxt(px2) {
+  const m = mmPerPx();
+  if (!(m > 0) || !isFinite(px2)) return `${fmt(px2, 0)} px²`;
+  return `${fmt(px2 * m * m, 2)} mm²（${fmt(px2, 0)} px²）`;
+}
+
 function renderCalib() {
   const out = $('#rulerMsg');
   if (!out) return;
@@ -2981,7 +3014,7 @@ async function refreshSpan() {
   if (!S.samples.length) { S.span = null; updateSpan(); return; }
   try {
     const r = await post('api/samples', {
-      samples: S.samples.map(s => ({ rgb: s.rgb, role: s.role })),
+      samples: S.samples.map(s => ({ rgb: s.rgb, role: s.role, manual: !!s.manual })),
     });
     S.span = r.span;
     if (S.autoTol && r.auto_tol != null) {
@@ -3112,7 +3145,7 @@ function syncSampleUI() {
     el.className = 'sitem' + (i === S.selSample ? ' on' : '');
     el.innerHTML = `<span class="chip" style="background:rgb(${s.rgb.join(',')})"></span>
       <span class="rl">${roleName(s.role)}</span>
-      <span class="rgb">RGB ${s.rgb.join(',')}</span>
+      <span class="rgb" title="${T('点一下手动改 RGB', 'Click to edit the RGB')}">RGB ${s.rgb.join(',')}</span>${s.manual ? `<span class="manu">${T('手动', 'manual')}</span>` : ''}
       <button class="x" title="${T('删除', 'Delete')}">×</button>`;
     el.onclick = ev => {
       if (ev.target.classList.contains('x')) {
@@ -3121,11 +3154,53 @@ function syncSampleUI() {
         afterSamplesChanged();
         return;
       }
+      if (ev.target.classList.contains('rgb')) { ev.stopPropagation(); startSampleEdit(i, ev.target); return; }
       S.selSample = i; syncSampleUI();
     };
     box.appendChild(el);
   });
   updateSpan();
+}
+
+/* 手改色样 RGB：把那一格里换成输入框，回车/失焦生效，Esc 撤销。
+   改过的样本标 s.manual = true，界面上写「手动」，导出图和报告里也标出来。 */
+function startSampleEdit(i, span) {
+  const s = S.samples[i];
+  if (!s || span.querySelector('input')) return;
+  const old = s.rgb.slice();
+  const inp = document.createElement('input');
+  inp.className = 'rgbedit';
+  inp.value = s.rgb.join(',');
+  inp.maxLength = 15;
+  inp.spellcheck = false;
+  span.textContent = '';
+  span.appendChild(inp);
+  inp.focus(); inp.select();
+  let done = false;
+  const finish = (save) => {
+    if (done) return;
+    done = true;
+    const parts = String(inp.value).split(/[^0-9]+/).filter(x => x !== '');
+    const rgb = parts.length === 3 ? parts.map(Number) : null;
+    if (save) {
+      if (!rgb || rgb.some(v => !isFinite(v) || v < 0 || v > 255)) {
+        s.rgb = old;                                  // 格式不对就退回原值
+        setStatus(T('RGB 要三个 0~255 的数，例如 172,176,187', 'RGB needs three numbers 0–255, e.g. 172,176,187'));
+      } else {
+        s.rgb = rgb;
+        s.manual = true;                              // 手改过 → 界面/导出/报告都标「手动」
+        afterSamplesChanged();
+      }
+    }
+    syncSampleUI();
+  };
+  inp.onkeydown = ev => {
+    if (ev.key === 'Enter') { ev.preventDefault(); finish(true); }
+    else if (ev.key === 'Escape') { ev.preventDefault(); finish(false); }
+    ev.stopPropagation();
+  };
+  inp.onblur = () => finish(true);
+  inp.onclick = ev => ev.stopPropagation();
 }
 
 function roleName(r) { return I18N.lang === 'en' ? (r === 'sub' ? 'substrate' : 'coating')
@@ -3193,8 +3268,9 @@ $('#btnReport').onclick = () => download('api/export/report',
   { mode: S.exmode });
 $('#btnPng').onclick = () => download('api/export/png',
   (S.name || T('结果', 'result')).replace(/\.[^.]+$/, '') + T('_标注.png', '_annotated.png'),
-  // 传原图尺度的 px/mm：服务端再按自己的分析图比例换算，换分析分辨率也不会错
-  S.calib ? { bar_px_per_mm_full: S.calib.px_per_mm_full || S.calib.px_per_mm } : {});
+  // 传原图尺度：服务端按自己的分析图比例换算，换分析分辨率也不会错；顺带把尺寸写成 mm
+  S.calib ? { bar_px_per_mm_full: S.calib.px_per_mm_full || S.calib.px_per_mm,
+              mm_per_px_full: 1 / (S.calib.px_per_mm_full || S.calib.px_per_mm) } : {});
 
 /* ---- 结果栏高度：拖顶部把手上下调（往上 = 变高），双击复原 ----
    上下都留位置：最少 120px，上面固定留 110px 给参数区，拉不出视野。 */
@@ -3364,7 +3440,7 @@ async function listBlocks(silent) {
     const r = await post('api/blocks', {
       id: S.id, res: S.res,
       rois: S.rois.map(x => ({ box: x.box, ang: x.ang || 0 })),
-      samples: S.samples.map(s => ({ rgb: s.rgb, role: s.role })),
+      samples: S.samples.map(s => ({ rgb: s.rgb, role: s.role, manual: !!s.manual })),
       tol: S.tol, purity: S.purity, line_px: S.line, mode: srvMode(),
       loc_tile: S.locTile || 64, loc_factor: S.locFactor || 1.6,
       roi_native: !!S.roiNative,
@@ -3608,7 +3684,7 @@ async function refreshRecords() {
         <img src="api/records/${it.id}/thumb.jpg?v=${Date.now()}" alt="" loading="lazy">
         <div class="recmeta">
           <div class="recname" data-name="${it.id}">${esc(it.name)}</div>
-          <div class="recsub">${esc(it.created || '')}　${it.w}×${it.h}　k=${it.line_px}　tol=${it.tol}</div>
+          <div class="recsub">${esc(it.created || '')}　${it.w}×${it.h}　${recKText(it)}　tol=${it.tol}</div>
           <div class="recsub"><b>${grade}%</b> ${g}${it.manual ? T(`　✎排除${it.manual}块`, ` · ✎${it.manual} excluded`) : ''}${it.worst_roi ? T(`　最差 R${it.worst_roi}`, ` · worst R${it.worst_roi}`) : ''}${T(`　${it.n_roi} 个选区`, ` · ${it.n_roi} region(s)`)}</div>
           ${it.gm ? `<div class="recsub" data-i18n-skip>${T('格网', 'grid')} ${it.gm.cols}×${it.gm.rows}${it.gm.n ? ` · ${it.gm.n} 格` : ''}${it.gm.pct != null ? ` · ${fmt(it.gm.pct, 1)}%` : ''}${it.gm.angle ? ` · ${it.gm.angle}°` : ''}</div>` : ''}
 
@@ -3620,6 +3696,15 @@ async function refreshRecords() {
   } catch (e) {
     box.innerHTML = `<div class="empty">${T('读取失败：', 'Load failed: ')}${esc(e.message)}</div>`;
   }
+}
+
+/* 记录里的刀宽：存过标定就写 mm（px 只是内部量） */
+function recKText(it) {
+  const c = it.calib;
+  if (c && c.px_per_mm > 0 && it.line_px != null) {
+    return `k=${fmt(it.line_px / c.px_per_mm, 2)} mm`;
+  }
+  return `k=${it.line_px} px`;
 }
 
 /* 重命名：把那行的名字换成输入框，回车保存，Esc 取消；空名字不提交 */
@@ -3680,8 +3765,10 @@ async function saveRecord() {
     const r = await post('api/records/save', {
       id: S.id, name: S.name || T('未命名', 'untitled'), res: S.res,
       rois: S.rois.map(x => ({ box: x.box, ang: x.ang || 0 })),
-      samples: S.samples.map(s => ({ rgb: s.rgb, role: s.role })),
+      samples: S.samples.map(s => ({ rgb: s.rgb, role: s.role, manual: !!s.manual })),
       tol: S.tol, purity: S.purity, line_px: S.line, mode: srvMode(),
+      calib: S.calib ? { px_per_mm: S.calib.px_per_mm, px_per_mm_full: S.calib.px_per_mm_full,
+                         mm: S.calib.mm } : null,
       pct: (R && R.exN > 0) ? R.pct : null,
       astm: (R && R.exN > 0) ? R.astm : '',
       iso: (R && R.exN > 0) ? R.iso : '',
@@ -3762,6 +3849,9 @@ async function openRecord(rid) {
     try { renderKneeWarn(); } catch (_) {}
     S.roiNative = !!rec.roi_native;          // 记录里存了分析口径，重开必须一致（这里只同步状态，别再触发一次计算）
     $('#chkRoiNative').checked = S.roiNative;
+    // 记录里存过标定 → 尺寸继续按 mm 显示（px 只是内部量）；没存过就退回 px
+    S.calib = (rec.calib && rec.calib.px_per_mm > 0) ? { ...rec.calib, by: 'record' } : null;
+    renderCalib();
     S.autoTol = false; S.detail = false;
     S.overlayUrl = null; S.overlayImg = null; S.contourUrl = null; S.contourImg = null;
     S.rulerHist = []; S.rulerFull = []; S.rulerLast = null; S.rulerSeg = null; S.rulerDone = null;
@@ -4405,8 +4495,20 @@ const unconfirmCalib = () => {
   if (btn) { btn.classList.remove('ok'); btn.textContent = T('确定', 'Confirm'); }
 };
 if ($('#calibLen')) {
-  // 输入过程中只更新预览；失焦/箭头放手后再规整成 1 位小数（箭头一下 +1 → 显示 1.0，手填 1.3 → 保持 1.3）
-  $('#calibLen').addEventListener('input', () => { unconfirmCalib(); renderCalib(); });
+  // 原生箭头每次都按 step 取整（1.3 → 2），这里自己接管：从当前值 ±1，且保留 1 位小数
+  let prevLen = null;
+  $('#calibLen').addEventListener('input', e => {
+    const el = $('#calibLen');
+    if (e.inputType == null && prevLen != null) {     // null = 原生 spinner/方向键，不是打字
+      const cur = parseFloat(el.value);
+      if (isFinite(cur)) {
+        const v = prevLen + (cur > prevLen ? 1 : -1);
+        el.value = Math.max(0, v).toFixed(1);
+      }
+    }
+    prevLen = parseFloat(el.value);
+    unconfirmCalib(); renderCalib();
+  });
   $('#calibLen').addEventListener('change', () => {
     const el = $('#calibLen');
     const v = parseFloat(el.value);

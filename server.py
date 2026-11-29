@@ -736,6 +736,7 @@ class ROI(BaseModel):
 class Sample(BaseModel):
     rgb: list[int]
     role: str = "coat"
+    manual: bool = False      # 手改过 RGB：导出图和报告里都要标出来
 
 
 class AnalyzeReq(BaseModel):
@@ -2972,6 +2973,8 @@ class ExportReq(AnalyzeReq):
     # bar_px_per_mm_full  = 原图尺度，服务端按当前分析分辨率自己换算（推荐，换分辨率不会错）
     bar_px_per_mm: float | None = None
     bar_px_per_mm_full: float | None = None
+    # 标定：原图上 1 px 等于多少 mm。给了就把信息条里的尺寸也换成 mm
+    mm_per_px_full: float | None = None
 
 
 def _csv_bytes(sess, req):
@@ -3143,12 +3146,20 @@ def _annotated_png(sess, req, bar=True):
     f2 = cc._pil_font(max(11, int(fs * 0.74)))
     sw = max(9, int(fs * 0.52))
     pre = "k=%d(%s)  tol=%.1f  purity=%.2f" % (int(req.line_px), req.mode, req.tol, req.purity)
+    # 标定过就不让用户去猜 px：刀宽再用 mm 说一遍（px 留作内部量）
+    if req.mm_per_px_full and req.mm_per_px_full > 0:
+        _mm_wire = float(req.mm_per_px_full) * (sess.full_img().size[0] / float(work6["size"][0]))
+        pre = "cut %.2f mm (k=%d px)  tol=%.1f  purity=%.2f" % (
+            float(req.line_px) * _mm_wire, int(req.line_px), req.tol, req.purity)
+    if any(smp.get("manual") for smp in samples[:4]):
+        pre += "   * manual"
     wpre = dr.textlength(pre, font=f2)
     segs = []
     for smp in samples[:4]:
         rgb = smp["rgb"]
         tag = {"coat": "C", "sub": "S"}.get(smp["role"], "I")
-        t2 = "%s %d,%d,%d" % (tag, rgb[0], rgb[1], rgb[2])
+        # 手改过的色样打星号（导出图字体没有中文字形，只能英文）
+        t2 = "%s %d,%d,%d%s" % (tag, rgb[0], rgb[1], rgb[2], "*" if smp.get("manual") else "")
         segs.append((tuple(rgb), t2, dr.textlength(t2, font=f2)))
     w2 = wpre + int(fs * 0.9) + sum(sw + 5 + w + int(fs * 0.7) for _c, _t, w in segs)
     try:      # 汇总条先量真实宽度，再让标签躲开它（以前 R1 贴着左上角会被盖住）
@@ -3428,11 +3439,17 @@ def _report_data(sess, req):
         "grid": ({"cells": len(grid_info.get("cells") or []),
                   "cols": grid_info.get("cols"), "rows": grid_info.get("rows"),
                   "k": grid_info.get("k_used")} if grid_info else None),
-        "k": int(req.line_px), "tol": float(req.tol), "purity": float(req.purity),
+        "k": int(req.line_px),
+        # 标定过的记录/图：刀缝宽度用 mm 说（px 只是内部量）
+        "k_mm": (("%.2f mm" % (float(req.line_px) * float(req.mm_per_px_full)
+                               * (sess.full_img().size[0] / float(work["size"][0]))))
+                 if getattr(req, "mm_per_px_full", None) else None),
+        "tol": float(req.tol), "purity": float(req.purity),
         "algo": ALGO_VERSION, "app": APP_VERSION,
         "ok": ok, "why": why,
         "units": L("原生", "native") if view.native else L("分析图", "analysis"),
-        "samples": [{"rgb": s["rgb"], "role": role_name.get(s["role"], s["role"])} for s in samples[:6]],
+        "samples": [{"rgb": s["rgb"], "role": role_name.get(s["role"], s["role"]),
+                     "manual": bool(s.get("manual"))} for s in samples[:6]],
         "rows": [{"i": i, "pct": st["pct"], "astm": cc.astm_class(st["pct"]),
                   "iso": _iso_class(st["pct"]), "area": st["area"],
                   "coat": st["coat_px"], "sub": st["sub_raw"],
@@ -3509,9 +3526,11 @@ def _report_html(D):
                   t["coat"], t["sub"], t["unassigned"], t["raw"]))
 
     sw = "".join("<span style=\"margin-right:16px;white-space:nowrap\"><i class=\"sw\" "
-                 "style=\"background:rgb(%d,%d,%d)\"></i>%s %d,%d,%d</span>"
+                 "style=\"background:rgb(%d,%d,%d)\"></i>%s %d,%d,%d%s</span>"
                  % (s["rgb"][0], s["rgb"][1], s["rgb"][2], esc(s["role"]),
-                    s["rgb"][0], s["rgb"][1], s["rgb"][2]) for s in D["samples"])
+                    s["rgb"][0], s["rgb"][1], s["rgb"][2],
+                    (" <b>" + L("（手动）", "(manual)") + "</b>") if s.get("manual") else "")
+                 for s in D["samples"])
 
     warn = ""
     if not D["ok"]:
@@ -3535,7 +3554,9 @@ def _report_html(D):
         "<div class=\"kv\"><b>%s</b>%d×%d → %d×%d</div>"
         % (L("图片 / 分析尺寸", "Image / analysis size"), D["size"][0], D["size"][1], D["ana"][0], D["ana"][1]),
         "<div class=\"kv\"><b>%s</b>%s</div>" % (L("判法", "Groove rule"), esc(D["mode"])),
-        "<div class=\"kv\"><b>%s</b>%d px</div>" % (L("刀缝宽度", "Cut width"), D["k"]),
+        ("<div class=\"kv\"><b>%s</b>%s</div>" % (L("刀缝宽度", "Cut width"), D["k_mm"]))
+        if D.get("k_mm") else
+        ("<div class=\"kv\"><b>%s</b>%d px</div>" % (L("刀缝宽度", "Cut width"), D["k"])),
         (("<div class=\"kv\"><b>%s</b>%s (%s×%s)</div>"
           % (L("有效完整格", "Complete cells"), D["grid"]["cells"],
              D["grid"].get("cols"), D["grid"].get("rows"))) if D.get("grid") else ""),
@@ -3629,7 +3650,7 @@ def _report_pdf(D):
               % (D["size"][0], D["size"][1], D["ana"][0], D["ana"][1])),
              (L("判法", "Groove rule"),
               ((D["mode"] + L("（%s 格）", " (%s cells)")) % D["grid"]["cells"]) if D.get("grid") else D["mode"]),
-             (L("刀缝宽度", "Cut width"), "%d px" % D["k"]),
+             (L("刀缝宽度", "Cut width"), D.get("k_mm") or ("%d px" % D["k"])),
              (L("颜色容差", "Colour tolerance"), "%.1f" % D["tol"]),
              (L("露底纯度", "Bare purity"), "%.2f" % D["purity"]),
              (L("算法版本", "Algorithm"), "v%s" % D["algo"])]
@@ -3715,7 +3736,8 @@ def _report_pdf(D):
 
     pdf.set_font("wqy", "", 7.4)
     pdf.set_text_color(*mut)
-    sw = " / ".join("%s %d,%d,%d" % (s["role"], s["rgb"][0], s["rgb"][1], s["rgb"][2])
+    sw = " / ".join("%s %d,%d,%d%s" % (s["role"], s["rgb"][0], s["rgb"][1], s["rgb"][2],
+                                       L("（手动）", "(manual)") if s.get("manual") else "")
                     for s in D["samples"])
     pdf.multi_cell(W, 4.2, "%s: %s\n%s" % (
         L("色样", "Colour samples"), sw,
@@ -5193,6 +5215,7 @@ class SaveReq(BaseModel):
     excl: list[list[int]] | None = None
     knee_warn: str = ""          # 判法没定出 k 时的警告文本（存起来，重开记录还看得见）
     knee_k: int | None = None
+    calib: dict | None = None    # 标尺标定（px_per_mm / px_per_mm_full）：记录里尺寸才能用 mm 显示
     # 模型格网（实验块）的快照：不存的话「记录里没有那些格子」，重开也回不到当时的格网
     gm: dict | None = None
 
@@ -5236,6 +5259,7 @@ def _rec_brief(rid: str) -> dict | None:
                 "n": len((d.get("gm") or {}).get("cells") or [])}
                if d.get("gm") else None),
         "tol": d.get("tol"), "line_px": d.get("line_px"),
+        "calib": d.get("calib"),
         "bytes": sum(os.path.getsize(os.path.join(_rec_dir(rid), f))
                      for f in os.listdir(_rec_dir(rid))
                      if os.path.isfile(os.path.join(_rec_dir(rid), f))),
@@ -5319,6 +5343,7 @@ def records_save(req: SaveReq):
         "algo": ALGO_VERSION,
         "tol": req.tol, "purity": req.purity, "line_px": req.line_px, "mode": req.mode,
         "roi_native": bool(req.roi_native),
+        "calib": req.calib,
         "rois": [{"box": list(r.box), "ang": r.ang} for r in req.rois],
         "suggest_px": out.get("suggest_px") if isinstance(out, dict) else None,
         "knee_warn": req.knee_warn, "knee_k": req.knee_k,
