@@ -475,7 +475,7 @@ function gmSummary(g) {
 /* 自动分色：按亮度把选区像素分两簇给一对色样。只是起点，图上点一下可改 */
 async function gmAutoSample(silent) {
   if (!S.id || !S.rois.length) return false;
-  if (S.samplesManual) return false;          // 人定过的颜色：换框/重算都不重分
+  if (S.samplesManual && S.samples.length) return false;   // 人定过的颜色：换框/重算都不重分（没样本时不算"定过"）
   try {
     const r = await post('api/autosample', {
       id: S.id, res: S.res, rois: S.rois.map(x => ({ box: x.box, ang: x.ang || 0 })),
@@ -3199,6 +3199,7 @@ function dropOverlay() {
 function clearAllRois() {
   if (!S.rois.length) return;
   S.rois = []; S.sel = -1;
+  resetColourState();          // 框全没了 → 色样也回到「未吸色」（下面重框时能自动吸）
   S.gm = null; S.gmDrag = null; S.gmOff = { ox: 0, oy: 0, dx: [], dy: [] };   // 没选区了，格网不该还挂在那儿
   // 取消选区 = 一切按框算的东西全作废：线集合、手填列/行、格数签名。
   // 少清一样，重画的框就会沿用旧线数/旧列行（用户：“数量也对不上”）。
@@ -3214,6 +3215,9 @@ function clearAllRois() {
 function deleteRoi(i) {
   S.rois.splice(i, 1);
   if (S.sel >= S.rois.length) S.sel = S.rois.length - 1;
+  // 最后一个选区也没了 → 色样一起清（含「手动改过 RGB / 手动定过角色」的标记），
+  // 否则重新框选区时自动吸色会被 samplesManual 挡死，等于吸色不工作。
+  if (!S.rois.length) resetColourState();
   // 删掉选区，属于它的块（蚂蚁线/块号）必须跟着消失。原来的 block 数据是按 ROI 下标存的，
   // 不删就会留在画布上；而且 rois 一变 blocksSig() 就对不上 → 整片被画成 32% 透明，
   // 用户看到的就是“块没消失、只是变浅了”。这里连数据和签名一起收拾干净。
@@ -3241,6 +3245,16 @@ function deleteRoi(i) {
     else if (lastGone) { if ($('#gmInfo')) $('#gmInfo').textContent = ''; if ($('#gmTrace')) $('#gmTrace').textContent = ''; }
   }
   else if (S.samples.length) debouncedAnalyze();
+}
+
+/* 色样只对「这张图的这次框」有意义：样本删光、或最后一个选区被删掉，就回到「还没吸色」。
+   以前只把数组清空、samplesManual 留着 true，那个 true 会让 gmAutoSample() 直接返回，
+   自动吸色/半自动全哑火（用户实测：删掉选区重新框，吸色一点不工作）。 */
+function resetColourState() {
+  S.samples = []; S.selSample = -1;
+  S.samplesManual = false; S.span = null; S.gmAuto = false; S.gmAutoSig = '';
+  try { syncSampleUI(); } catch (_) {}
+  try { updateSpan(); } catch (_) {}
 }
 
 function syncSampleUI() {
@@ -3324,6 +3338,15 @@ function roleName(r) { return I18N.lang === 'en' ? (r === 'sub' ? 'substrate' : 
 /* 样本角色改动后的统一收尾：刷新列表 → 重算自动容差 → 重算结果 */
 async function afterSamplesChanged() {
   S.overlayUrl = null; S.overlayImg = null; S.contourUrl = null; S.contourImg = null;
+  if (!S.samples.length) {
+    // 色样删光了 → 回到「还没吸色」，否则 samplesManual 一直挂着 true，
+    // 后面的自动吸色/半自动/标准百格自动分色全被它挡住（实测：重新框选区后吸色不工作）
+    resetColourState();
+    setResult(T('颜色样本已清空：在图上点一下完好漆膜，再点一下露底基材',
+      'Colour samples cleared — click the intact coating, then the exposed substrate'));
+    draw();
+    return;
+  }
   syncSampleUI();
   await refreshSpan();                 // 角色变了间距就变，自动容差跟着走
   const hasCoat = S.samples.some(s => s.role === 'coat');
