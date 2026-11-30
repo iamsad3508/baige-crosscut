@@ -65,7 +65,7 @@ MAX_ROI_PIXELS = 8_000_000
 
 # 算法版本：每次改动会影响判级数值的代码（吸色、容差、刀缝、判级阈值）就 +1。
 # 记录里存的是当时的版本，重开时能看出"数字为什么和存档不一样"。
-APP_VERSION = "3.0.20"      # 软件版本（发版时改；页面 <meta name="page-ver"> 与之不符就会提示刷新）
+APP_VERSION = "3.0.23"      # 软件版本（发版时改；页面 <meta name="page-ver"> 与之不符就会提示刷新）
 ALGO_VERSION = "2.17"      # 算法版本（改判级数值就 +1）
 
 app = FastAPI(title="百格分析", docs_url=None, redoc_url=None, openapi_url=None)
@@ -4795,6 +4795,7 @@ def api_grid(req: GridReq):
         req = req.model_copy(update={"lines": {"a": _aa, "b": _bb}, "auto_lines": False})
 
     # ── 逐线模式（v2.52）：不要行列数，线由检测/人给，每根线自己的角度和位置 ──────
+    _kest = 0.0                       # 认线顺手量到的缝宽（view px），0 = 没量到
     if req.auto_lines or req.lines:
         lines = req.lines
         if (not lines) and req.auto_lines:
@@ -4831,6 +4832,20 @@ def api_grid(req: GridReq):
                                     "Could not trace two families of cuts (%s) — frame tightly "
                                     "or use a grid template and adjust" % det.get("why", ""))}
             lines = {"a": det["a"], "b": det["b"]}
+            try:
+                _kest = float(det.get("w_x") or det.get("w_est") or 0.0)
+            except Exception:
+                _kest = 0.0
+        elif lines:
+            # 带线回算（第二次请求）：认线缓存里仍有实测缝宽 → 照样报出来，
+            # 否则界面只能说「按你设的刀宽」，而那个数其实是我们刚自动填进去的。
+            try:
+                _dk2 = ("v2", req.id, req.res, gx0, gy0, sub.shape[1], sub.shape[0])
+                _d2 = globals().get("_DET_CACHE", {}).get(_dk2)
+                if _d2 and _d2.get("w_est"):
+                    _kest = float(_d2.get("w_x") or _d2.get("w_est") or 0.0)
+            except Exception:
+                _kest = 0.0
         # 坐标口径：检测出来的线在「子图」坐标（要加 gx0/gy0）；
         # 前端传来的线是 wire 坐标（要按视图缩放换算，角度不变）
         det_space = not req.lines
@@ -4952,8 +4967,19 @@ def api_grid(req: GridReq):
                     _Ln["p0"] = [_Ln["p0"][0] + nx * d, _Ln["p0"][1] + ny * d]
                     _Ln["p1"] = [_Ln["p1"][0] + nx * d, _Ln["p1"][1] + ny * d]
                     _Ln["rho"] = -_Ln["p0"][0] * math.sin(a) + _Ln["p0"][1] * math.cos(a)
-        k = float(view.len_in(req.k_band or req.line_px or 8.0))
+        # 按标准百格也要「判断 K 的大小」：k_band ≤ 1 px 视为用户没指定（界面默认值），
+        # 这时用认线顺手量到的缝宽 w_x；用户手填 ≥2 px 就按他的。以前这里永远用 1 px，
+        # 结果同一张图 k=1 → 48.6%、k=10 → 12.1%，差 4 倍（实测 12×11 那张 CrossScan）。
+        _k_in = float(req.k_band or req.line_px or 8.0)
+        _k_auto = False
+        if _kest > 1.0 and _k_in <= 1.0:
+            k = float(_kest)
+            _k_auto = True
+        else:
+            k = float(view.len_in(_k_in))
         out = _line_model(view, labels, roles, union, lines, k, allow_flip=bool(req.roles_auto))
+        out["k_auto"] = bool(_k_auto)
+        out["k_est"] = round(float(view.len_out(_kest)), 1) if _kest > 0 else None
         if (not req.lines) and req.auto_lines:
             # 诊断用：哪一档被选中、评分多少（前端不显示，看日志/接口排障用）
             out["det"] = {"tight": det.get("tight"), "fit": round(float(_best_fit), 2),

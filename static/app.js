@@ -345,16 +345,44 @@ function drawModelGrid() {
   const dg = S.gmDrag || {};
   const gx = dg.kind === 'move' ? dg.gdx : 0, gy = dg.kind === 'move' ? dg.gdy : 0;
   const sh = q => (gx || gy) ? q.map(p => [p[0] + gx, p[1] + gy]) : q;
-  for (const b of (g.bands || [])) {                  // 刀缝带：给定宽度，所见即所扣
-    let q = b.quad || b;
+  // 刀缝带：给定宽度，所见即所扣。
+  // 带内**不铺露底红**：红色是「露底/脱落」标记，可刀缝里本来就该是缝；
+  // 半透明橙直接盖在红上会串成橙红，一眼看不出缝在哪。所以先把所有带子合成一条路径，
+  // 铺一层中性深色压住下层红色，再上橙色（同一路径只填一次，交叉处不会叠得更黑）。
+  const _bands = (g.bands || []).map(b => {
     const dragging = dg.kind === 'line' && dg.axis === b.axis && dg.idx === b.idx;
+    let q = b.quad || b;
     if (dragging) q = q.map(p => [p[0] + dg.ldx, p[1] + dg.ldy]);
-    gmPath(sh(q));
-    ctx.fillStyle = dragging ? 'rgba(255,190,70,.55)' : 'rgba(255,150,40,.30)';
-    ctx.fill();
-    ctx.strokeStyle = dragging ? '#fff3c4' : 'rgba(255,205,120,.9)';
-    ctx.lineWidth = dragging ? 2 : 1;
-    ctx.stroke();
+    return { q: sh(q), dragging };
+  });
+  if (_bands.length) {
+    const p2 = new Path2D();
+    for (const it of _bands) {
+      it.q.forEach((p, i) => {
+        const s = toScreen(p[0], p[1]);
+        if (i) p2.lineTo(s.x, s.y); else p2.moveTo(s.x, s.y);
+      });
+      p2.closePath();
+    }
+    // 刀缝带里**不许透出露底红**：把带内的覆盖层用「原图」重画一遍擦掉，
+    // 再上橙色半透明——带子仍然是半透明的（底下是原始照片，不是纯色块），
+    // 但红色不会再从缝里透出来串成橙红。
+    ctx.save();
+    ctx.clip(p2);
+    if (S.img) {
+      const _s = scale();
+      ctx.drawImage(S.img, S.panX, S.panY, S.w * _s, S.h * _s);
+    }
+    ctx.restore();
+    ctx.fillStyle = 'rgba(255,150,40,.30)';   // 保留半透明橙色
+    ctx.fill(p2);
+    for (const it of _bands) {
+      gmPath(it.q);
+      if (it.dragging) { ctx.fillStyle = 'rgba(255,190,70,.55)'; ctx.fill(); }
+      ctx.strokeStyle = it.dragging ? '#fff3c4' : 'rgba(255,205,120,.9)';
+      ctx.lineWidth = it.dragging ? 2 : 1;
+      ctx.stroke();
+    }
   }
   ctx.strokeStyle = 'rgba(70,225,255,.65)';
   ctx.lineWidth = 1;
@@ -572,8 +600,19 @@ async function runModelGrid(extra) {
       S.gmLines = { a: g.lines_a.slice(), b: g.lines_b.slice() };
       S.gmLinesSig = rsig0;
     }
-    // 初次自动认到刀缝且人还没改过刀宽时，用实测缝宽作为初始刀宽建议值（之后人调 k 不再被覆盖）
-    if (!S.lineManual && (S.lineSrc === 'default' || S.lineSrc === 'keep')
+    // 初次自动认到刀缝且人还没改过刀宽时，用实测缝宽作为初始刀宽（之后人调 k 不再被覆盖）
+    if (g.k_auto && !S.lineManual) {
+      // 服务端已按实测缝宽算完（k_auto），直接采用，不用再跑一遍
+      const wAuto = Math.max(1, Math.min(60, Math.round(g.k)));
+      if (wAuto !== S.line) {
+        S.line = wAuto;
+        S.lineAuto = wAuto;
+        if ($('#rngLine')) $('#rngLine').value = Math.min(25, S.line);
+        if ($('#numLine')) $('#numLine').value = S.line;
+        try { localStorage.setItem('baige.line', String(S.line)); } catch (_) {}
+      }
+      markLineSrc('grid');
+    } else if (!S.lineManual && !['record', 'ruler', 'manual', 'suggest'].includes(S.lineSrc)
         && g.trace && g.trace.w_x > 1.5 && Math.abs(g.trace.w_x - S.line) > 0.5) {
       const wInit = Math.max(2, Math.min(60, Math.round(g.trace.w_x)));
       S.line = wInit;
@@ -597,10 +636,15 @@ async function runModelGrid(extra) {
     const nC = (g.cells || []).length;
     const nA = g.lines_a ? g.lines_a.length : (g.cols + 1);
     const nB = g.lines_b ? g.lines_b.length : (g.rows + 1);
+    const _kHow = g.k_auto
+      ? T(`实测缝宽 ${fmt(g.k_est != null ? g.k_est : g.k, 1)} px，自动采用`, `measured ${fmt(g.k_est != null ? g.k_est : g.k, 1)} px, adopted`)
+      : (g.k_est != null
+         ? T(`实测缝宽 ${fmt(g.k_est, 1)} px，当前按 ${Math.round(g.k)} px 算`, `measured ${fmt(g.k_est, 1)} px, using ${Math.round(g.k)} px`)
+         : T('按你设的刀宽', 'your cut width'));
     if ($('#gmTrace')) {
       $('#gmTrace').textContent = T(
-        `识别 ${nA}×${nB} 条刀缝 → 有效完整格 ${nC} 个 · 实扣刀宽 ${Math.round(g.k)} px（仅统计闭合百格内，线外边缘不计入）`,
-        `Detected ${nA}×${nB} cuts → ${nC} complete cells · blade width ${Math.round(g.k)} px (outer margins excluded)`
+        `识别 ${nA}×${nB} 条刀缝 → 有效完整格 ${nC} 个 · 实扣刀宽 ${Math.round(g.k)} px（${_kHow}；仅统计闭合百格内，线外边缘不计入）`,
+        `Detected ${nA}×${nB} cuts → ${nC} complete cells · blade width ${Math.round(g.k)} px (${_kHow}; outer margins excluded)`
       );
     }
     if ($('#gmInfo')) $('#gmInfo').textContent = gmSummary(g);
