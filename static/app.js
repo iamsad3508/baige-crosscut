@@ -557,6 +557,7 @@ async function runModelGrid(extra) {
     if (rsig0 !== gmRoiSig()) return;
     if (!g.ok) {
       S.gm = null;
+      try { syncLineSrcForMode(); } catch (_) {}     // 没算出格子 → 「格网未识别·沿用」
       const msg = g.reason || T('未识别出完整百格：请把选区框完整盖住划格区后再试',
                                 'No complete cross-cut grid detected — frame the full cross-cut area and try again');
       if ($('#gmTrace')) $('#gmTrace').textContent = '';
@@ -566,6 +567,7 @@ async function runModelGrid(extra) {
       return;
     }
     S.gm = g; S.lastGm = g;
+    try { syncLineSrcForMode(); } catch (_) {}        // 格网算出来了 → 「格网实测缝宽」
     if (g.lines_a) {
       S.gmLines = { a: g.lines_a.slice(), b: g.lines_b.slice() };
       S.gmLinesSig = rsig0;
@@ -576,7 +578,7 @@ async function runModelGrid(extra) {
       const wInit = Math.max(2, Math.min(60, Math.round(g.trace.w_x)));
       S.line = wInit;
       S.lineAuto = wInit;
-      markLineSrc('auto');
+      markLineSrc('grid');                            // 宽度是格网实测出来的，不是别的判法沿用的
       if ($('#rngLine')) $('#rngLine').value = Math.min(25, S.line);
       if ($('#numLine')) $('#numLine').value = S.line;
       setStatus(T('刀宽按实测缝宽起算 ' + S.line + ' px（可在上方滑块调整）',
@@ -1920,15 +1922,29 @@ function markLineSrc(src) {
     fallback:['给不出阈值·用 1 px', 'no threshold, using 1 px'],
     ruler:  ['量尺量的', 'measured'],
     record: ['记录里的', 'from record'],
+    grid:   ['格网实测缝宽', 'measured on the grid'],
+    grid_keep:['格网未识别·沿用', 'grid not found · inherited'],
     default:['默认值·未量', 'default (never measured)'],
   };
   const x = map[S.lineSrc] || map.default;
   el.textContent = '（' + T(x[0], x[1]) + '）';
-  el.style.color = (S.lineSrc === 'keep' || S.lineSrc === 'default' || S.lineSrc === 'fallback') ? '#d29922' : '';
-  el.title = (S.lineSrc === 'keep' || S.lineSrc === 'default' || S.lineSrc === 'fallback')
+  const warn = (S.lineSrc === 'keep' || S.lineSrc === 'default'
+                || S.lineSrc === 'fallback' || S.lineSrc === 'grid_keep');
+  el.style.color = warn ? '#d29922' : '';
+  el.title = warn
     ? T('这个宽度不是算法算出来的，请到量尺页量一条刀缝，或在「刀缝宽度」表里点一行',
         'This width was not derived — measure a cut on the ruler tab, or click a row in the cut-width table')
     : '';
+}
+
+/* 换判法 = 换「这个宽度是怎么来的」，旧标签必须一起换掉。
+   否则从「按露底分布」（给不出阈值·用 1 px）切到「按标准百格」，
+   刀缝旁边还挂着上一套判法的结论，看着像格网算出来的。 */
+function syncLineSrcForMode() {
+  if (S.lineManual) { markLineSrc('manual'); return; }
+  if (S.lineSrc === 'record' || S.lineSrc === 'ruler') return;   // 这两种来源跟判法无关
+  if (S.exmode === 'grid') markLineSrc((S.gm && S.gm.ok) ? 'grid' : 'grid_keep');
+  else markLineSrc('keep');                                      // 等判法定出 k 再改成 auto/suggest/fallback
 }
 function setBlocksBusy(b) { S.blocksBusy = b; refreshCalcBtn(); }
 
@@ -2886,6 +2902,16 @@ function calibPxPerUnit() {
   return null;
 }
 
+/* 标尺「确定」按钮两态：未确定 =「确定」（灰）、已确定 =「已确定」（绿）。
+   换图/改长度/清空都要退回「确定」，否则按钮一直绿着，让人以为标定还生效。 */
+function setCalibBtn(ok) {
+  const btn = $('#calibOk'); if (!btn) return;
+  btn.classList.toggle('ok', !!ok);
+  btn.textContent = ok ? T('已确定', 'Confirmed') : T('确定', 'Confirm');
+  btn.title = ok ? T('已生效：1 单位 = N px（改长度或清空即作废）',
+                     'Applied: 1 unit = N px (changing the length or clearing voids it)') : '';
+}
+
 function renderCalib() {
   const out = $('#rulerMsg');
   if (!out) return;
@@ -2894,13 +2920,13 @@ function renderCalib() {
   const txt = `1 ${u} = ${v == null ? '—' : fmt(v, v >= 100 ? 1 : 2)} px`;
   out.innerHTML = (S.calib ? '<b style="color:#2563eb">' : '<span class="muted">')
     + T(txt, txt) + (S.calib ? '</b>' : '</span>');
+  try { setCalibBtn(!!S.calib); } catch (_) {}     // 按钮文字始终跟 S.calib 一致
   draw();
 }
 
 /* 按下「确定」才生效：把 4 点吸附出的法线距离换算成 px/cm */
 function confirmCalib() {
   const g = S.calibGeo, mm = calibLenMm();
-  const btn = $('#calibOk');
   if (!g || !(g.dist > 0)) {
     setStatus(T('先在图上点 4 下（两条刻度线各点两端）', 'Tap 4 points on the two marks first'));
     return;
@@ -2912,7 +2938,7 @@ function confirmCalib() {
   const pxPerMm = g.dist / mm;
   S.calib = { px_per_mm: pxPerMm, px_per_cm: pxPerMm * 10, mm, span: g.dist,
               px_per_mm_full: (g.dist_full || g.dist) / mm, by: 'snap4' };
-  if (btn) { btn.classList.add('ok'); btn.textContent = T('确定', 'Confirm'); }   // 只变绿，不打勾
+  setCalibBtn(true);                              // 变绿 + 文字改成「已确定」
   renderCalib();
   const _u = calibUnitText(), _v = calibPxPerUnit();
   const _msg = `1 ${_u} = ${fmt(_v, _v >= 100 ? 1 : 2)} px`;
@@ -2990,8 +3016,7 @@ function clearImageState() {
   // 标尺标定是跟着这张图走的：换图必须清掉，不然新图会沿用上一张的 px/mm
   S.calib = null; S.calibGeo = null; S.calibPts = []; S.calibLast = null; S.calibMarks = null;
   S.grooveLab = null;
-  const okBtn = $('#calibOk');
-  if (okBtn) { okBtn.classList.remove('ok'); okBtn.textContent = T('确定', 'Confirm'); }
+  setCalibBtn(false);
   const lenEl = $('#calibLen');          // 长度也是这张图的：换图连它一起清
   if (lenEl) lenEl.value = '';
   const unitEl = $('#calibUnit');
@@ -3423,6 +3448,7 @@ function applyExmode(v) {
   // 判法=刀缝格网 → 格网块（列/行/歪角）直接露出来，这就是半自动的操作面
   try { syncGmWrap(); } catch (_) {}          // 判法=grid 才把格网参数露出来
   try { refreshGmK(); } catch (_) {}
+  try { syncLineSrcForMode(); } catch (_) {}  // 刀缝来源标签（记录/量尺/手设 不覆盖）
   try { updateKneeHint(); } catch (_) {}     // 换判法立刻刷新/隐藏 k 曲线
 }
 function setExmode(v) {
@@ -3430,6 +3456,7 @@ function setExmode(v) {
   S.lineManual = false;                                  // 只要切换判法，手改标记一律作废
   S.widthTouched = false; S.suggRetry = false;            // 新判法要能覆盖你之前设的宽度
   S.kneeWarn = '';                                        // 换判法 = 换判据，上一条黄条的理由不一定还成立
+  try { syncLineSrcForMode(); } catch (_) {}              // 刀缝旁边的来源标签跟着换判法走
   if (v === 'auto' || v === 'auto_blk') S.knee = null;    // 重选自动判法 = 重新扫、重新套用
   else if (v === 'width') setStatus(T('按露底分布：沿用当前 ' + S.line + ' px（手改标记已清；切回按块数回落会重新按判法定 k）',
         `By bare distribution: keeping ${S.line} px (the manual flag is cleared; switching back to block count re-derives k)`));
@@ -4540,8 +4567,7 @@ $('#rMean').onclick = () => {
 const unconfirmCalib = () => {
   if (!S.calib) return;
   S.calib = null;
-  const btn = $('#calibOk');
-  if (btn) { btn.classList.remove('ok'); btn.textContent = T('确定', 'Confirm'); }
+  setCalibBtn(false);
 };
 if ($('#calibLen')) {
   // 原生箭头每次都按 step 取整（1.3 → 2），这里自己接管：从当前值 ±1，且保留 1 位小数
@@ -4577,8 +4603,7 @@ $('#rClear').onclick = () => {
   S.rulerHist = []; S.rulerLast = null; S.rulerDone = null; S.rulerSeg = null;
   S.calib = null; S.calibLast = null; S.calibMarks = null;
   S.calibPts = []; S.calibGeo = null; S.grooveLab = null;
-  const okb = $('#calibOk');
-  if (okb) { okb.classList.remove('ok'); okb.textContent = T('确定', 'Confirm'); }
+  setCalibBtn(false);
   renderCalib();
   draw();
 };
