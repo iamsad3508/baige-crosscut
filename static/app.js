@@ -3023,8 +3023,8 @@ function clearImageState() {
   S.calib = null; S.calibGeo = null; S.calibPts = []; S.calibLast = null; S.calibMarks = null;
   S.grooveLab = null;
   setCalibBtn(false);
-  const lenEl = $('#calibLen');          // 长度也是这张图的：换图连它一起清
-  if (lenEl) lenEl.value = '';
+  const lenEl = $('#calibLen');          // 长度也是这张图的：换图连它一起清（回到默认 1）
+  if (lenEl) lenEl.value = '1';
   const unitEl = $('#calibUnit');
   if (unitEl) unitEl.value = 'cm';
   try { renderCalib(); } catch (_) {}
@@ -4577,7 +4577,8 @@ const unconfirmCalib = () => {
 };
 if ($('#calibLen')) {
   // 原生箭头每次都按 step 取整（1.3 → 2），这里自己接管：从当前值 ±1，且保留 1 位小数
-  let prevLen = null;
+  let prevLen = parseFloat($('#calibLen').value);   // 输入框默认就是 1，直接拿它当起点
+  if (!isFinite(prevLen)) prevLen = null;
   $('#calibLen').addEventListener('input', e => {
     const el = $('#calibLen');
     if (e.inputType == null && prevLen != null) {     // null = 原生 spinner/方向键，不是打字
