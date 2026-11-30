@@ -341,6 +341,10 @@ function drawModelGrid() {
   // 注意：没有格子（比如还没吸色、或格子全落在刀带里）也必须继续画刀带和框，
   // 否则"点了铺格什么都没出现"——几何跟分类无关，该画就得画
   if (!g) return;
+  // 这一份格网/刀带只属于「算它时那组选区 + 那个刀宽」：选区或刀宽一变就不许再画，
+  // 否则删框、在别处重画框、拖框之后，橙色刀带仍赖在旧位置（用户实测 2.jpg）。
+  try { if (S.gmGridSig && gmRoiSig() !== S.gmGridSig) return; } catch (_) {}
+  if (g.k != null && Math.abs((S.line || 0) - g.k) > 0.6) return;
   ctx.save();
   const dg = S.gmDrag || {};
   const gx = dg.kind === 'move' ? dg.gdx : 0, gy = dg.kind === 'move' ? dg.gdy : 0;
@@ -1424,6 +1428,7 @@ cv.addEventListener('pointerup', e => {
     // （拖已有框的边只算微调，不清标记——否则刚手填的列数会被自己挪一下就覆盖掉）
     S.gmColsManual = false; S.gmRowsManual = false; S.gmAngManual = false;
     S.gmCountsSig = ''; S.gmAutoSig = ''; S.gmLines = null;   // 新框：逐线的线集合重新认
+    S.gm = null; S.gmGridSig = '';              // 旧格网/刀带对应上一组选区，新框一出现就作废
     dropOverlay();                              // 旧覆盖层是按上一组选区算的
     refreshRoiList(); syncRoiAngle(); draw();
     // 半自动没开 → 框完**不自动算**（用户要求：别替他先跑一遍，等他按「计算」或勾半自动）
@@ -3062,6 +3067,7 @@ function clearImageState() {
   S.autoTotal = null; S.autoRows = null; S.autoLines = null;
   S.blocks = null; S.soft = null;
   S.gm = null; S.grid = null; S.gmDrag = null; S.gmOff = { ox: 0, oy: 0, dx: [], dy: [] };
+  S.gmGridSig = '';                     // 新图的选区签名对不上旧格网，别让刀带被误判成"还有效"
   S.rulerHist = []; S.rulerFull = []; S.rulerLast = null; S.rulerSeg = null; S.rulerDone = null;
   // 标尺标定是跟着这张图走的：换图必须清掉，不然新图会沿用上一张的 px/mm
   S.calib = null; S.calibGeo = null; S.calibPts = []; S.calibLast = null; S.calibMarks = null;
@@ -3232,17 +3238,19 @@ function deleteRoi(i) {
     }
   }
   if (hadBlocks) { try { applyBlocks(); } catch (_) {} }
-  // 格网挂在选地上：最后一个选区没了，格网必须先撤掉再重画（否则 draw 会拿旧格网配上已删的选区）
-  const lastGone = (S.exmode === 'grid' && !S.rois.length && S.gm);
-  if (lastGone) S.gm = null;
+  // 格网/刀带是「这一组选区」算出来的：删掉任何一个框，旧结果就作废，必须立刻撤掉。
+  // 原来只在「判法=标准百格 且 最后一个框被删」时才清 S.gm，于是删框后（以及在别处
+  // 重画框后）橙色刀带还赖在原来的位置，怎么点都不消失（用户实测 2.jpg）。
+  const noRoi = !S.rois.length;
+  S.gm = null;
   dropOverlay();
   refreshRoiList(); syncRoiAngle(); draw();
   // 半自动没开 → 删除也不自动重算（用户要求：没开半自动就别替他跑；要算按「计算」）
   if (!S.semi) {
-    if (!S.rois.length && lastGone) { if ($('#gmInfo')) $('#gmInfo').textContent = ''; if ($('#gmTrace')) $('#gmTrace').textContent = ''; }
+    if (noRoi) { if ($('#gmInfo')) $('#gmInfo').textContent = ''; if ($('#gmTrace')) $('#gmTrace').textContent = ''; }
   } else if (S.exmode === 'grid') {
     if (S.rois.length) scheduleGm();
-    else if (lastGone) { if ($('#gmInfo')) $('#gmInfo').textContent = ''; if ($('#gmTrace')) $('#gmTrace').textContent = ''; }
+    else if (noRoi) { if ($('#gmInfo')) $('#gmInfo').textContent = ''; if ($('#gmTrace')) $('#gmTrace').textContent = ''; }
   }
   else if (S.samples.length) debouncedAnalyze();
 }
