@@ -939,18 +939,6 @@ function rulerFadeSoon() {
 }
 
 function drawRuler() {
-  drawCalib3();
-  if (S.grooveLab && S.grooveLab.a && S.grooveLab.b) {
-    const ga = toScreen(S.grooveLab.a[0], S.grooveLab.a[1]);
-    const gb = toScreen(S.grooveLab.b[0], S.grooveLab.b[1]);
-    const gtxt = S.grooveLab.text;
-    ctx.font = '600 13px ui-monospace,Menlo,Consolas,monospace';
-    const gw = ctx.measureText(gtxt).width + 12;
-    const gx = (ga.x + gb.x) / 2 - gw / 2, gy = (ga.y + gb.y) / 2 - 26;
-    ctx.fillStyle = 'rgba(12,13,16,.9)'; ctx.fillRect(gx, gy, gw, 20);
-    ctx.fillStyle = '#ffd34a'; ctx.textBaseline = 'middle';
-    ctx.fillText(gtxt, gx + 6, gy + 10);
-  }
   for (const [seg, color] of [[S.rulerDone, '#ff66ff'], [S.rulerSeg, '#ffffff']]) {
     if (!seg) continue;
     const a = toScreen(seg[0], seg[1]), b = toScreen(seg[2], seg[3]);
@@ -972,6 +960,25 @@ function drawRuler() {
       const nx = -uy * 4, ny = ux * 4;
       ctx.beginPath(); ctx.moveTo(sp.x - nx, sp.y - ny); ctx.lineTo(sp.x + nx, sp.y + ny); ctx.stroke();
     }
+  }
+  drawCalib3();
+  if (S.grooveLab && S.grooveLab.a && S.grooveLab.b) {
+    ctx.save();
+    const ga = toScreen(S.grooveLab.a[0], S.grooveLab.a[1]);
+    const gb = toScreen(S.grooveLab.b[0], S.grooveLab.b[1]);
+    const gtxt = S.grooveLab.text;
+    ctx.font = '600 13px ui-monospace,Menlo,Consolas,monospace';
+    const gw = ctx.measureText(gtxt).width + 12;
+    const gx = clamp((ga.x + gb.x) / 2 - gw / 2, 4, Math.max(4, S.cw - gw - 4));
+    let gy = (ga.y + gb.y) / 2 - 26;
+    if (gy < 4) gy = (ga.y + gb.y) / 2 + 8;
+    gy = clamp(gy, 4, Math.max(4, S.ch - 24));
+    ctx.fillStyle = 'rgba(12,13,16,.9)'; ctx.fillRect(gx, gy, gw, 20);
+    ctx.strokeStyle = 'rgba(255,211,74,.45)'; ctx.lineWidth = 1;
+    ctx.strokeRect(gx + 0.5, gy + 0.5, gw - 1, 19);
+    ctx.fillStyle = '#ffd34a'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    ctx.fillText(gtxt, gx + 6, gy + 10);
+    ctx.restore();
   }
 }
 
