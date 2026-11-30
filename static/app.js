@@ -1919,7 +1919,7 @@ function markLineSrc(src) {
     keep:   ['沿用·未算出', 'inherited (not derived)'],
     manual: ['手设', 'set by hand'],
     suggest:['建议值·按露底', 'suggested (bare thickness)'],
-    fallback:['给不出阈值·用 1 px', 'no threshold, using 1 px'],
+    fallback:['沿用·未算出', 'inherited (not derived)'],   // 旧状态：算不出阈值时已改为沿用，不再切 1 px
     ruler:  ['量尺量的', 'measured'],
     record: ['记录里的', 'from record'],
     grid:   ['格网实测缝宽', 'measured on the grid'],
@@ -1944,7 +1944,7 @@ function syncLineSrcForMode() {
   if (S.lineManual) { markLineSrc('manual'); return; }
   if (S.lineSrc === 'record' || S.lineSrc === 'ruler') return;   // 这两种来源跟判法无关
   if (S.exmode === 'grid') markLineSrc((S.gm && S.gm.ok) ? 'grid' : 'grid_keep');
-  else markLineSrc('keep');                                      // 等判法定出 k 再改成 auto/suggest/fallback
+  else markLineSrc('keep');                                      // 等判法定出 k 再改成 auto/suggest
 }
 function setBlocksBusy(b) { S.blocksBusy = b; refreshCalcBtn(); }
 
@@ -2197,25 +2197,31 @@ async function analyze() {
       S.blocksTimer = setTimeout(() => listBlocks(true), 450);   // 拖框/调 k 时合并成一次
     }
     if (S.suggestHold == null) { S.suggest = r.suggest_px; S.suggestSrc = r.suggest_src; }
-    // 按宽度模式：服务器一步到位带回建议值（若 k=1 且没给过 suggest，兼容更新一下 UI）
+    // 按宽度模式：只有服务器真的给出 suggest_px 才算「建议值」；
+    // analysis.k_wire 只是把请求里的 k 回显，不是建议。
+    // 给不出可信阈值时**不动当前宽度**（以前写死切 1 px，实际又没切，标签和数值自相矛盾）。
     if (S.exmode === 'width' && !S.widthTouched && !S.suggRetry) {
-      const kSrv = (r.analysis && typeof r.analysis.k_wire === 'number') ? r.analysis.k_wire : null;
       const hasSug = (typeof r.suggest_px === 'number' && r.suggest_px >= 1);
-      const want = (kSrv && kSrv > 1) ? kSrv : (hasSug ? clamp(Math.round(r.suggest_px), 1, 60) : 1);
-      if (!S.lineManual) { markLineSrc(hasSug ? 'suggest' : 'fallback'); try { renderKnee(); } catch (_) {} }
       S.suggRetry = true;
-      if (want !== S.line) {
-        S.line = want;
-        $('#rngLine').value = Math.min(25, S.line); $('#numLine').value = S.line;
-        try { localStorage.setItem('baige.line', String(S.line)); } catch (_) {}
-        setStatus(hasSug
-          ? T('按露底分布：已用建议值 ' + S.line + ' px 起算（' + (r.suggest_src || '按露底厚度') + '，可自己改）',
-              'By bare distribution: starting from the suggested ' + S.line + ' px (' + (r.suggest_src || 'bare thickness') + ', you can change it)')
-          : T('按露底分布：给不出可信阈值（照建议会把真实脱落删掉），先用 1 px；可到「刀缝宽度」表里挑一行',
-              'By bare distribution: no trustworthy threshold (following the suggestion deletes real removal) — starting at 1 px; pick a row in the cut-width table instead'));
-        if (!(kSrv && kSrv === want)) {
+      if (hasSug) {
+        const want = clamp(Math.round(r.suggest_px), 1, 60);
+        if (!S.lineManual) markLineSrc('suggest');
+        if (want !== S.line) {
+          S.line = want;
+          $('#rngLine').value = Math.min(25, S.line); $('#numLine').value = S.line;
+          try { localStorage.setItem('baige.line', String(S.line)); } catch (_) {}
+          setStatus(T('按露底分布：已用建议值 ' + S.line + ' px 起算（' + (r.suggest_src || '按露底厚度') + '，可自己改）',
+              'By bare distribution: starting from the suggested ' + S.line + ' px (' + (r.suggest_src || 'bare thickness') + ', you can change it)'));
           const _my = my; setTimeout(() => { if (S.seq === _my) analyze(); }, 0); return;
         }
+      } else {
+        // 给不出可信阈值：沿用当前值（不改数、也不写 localStorage）
+        if (!S.lineManual) markLineSrc('keep');
+        try { renderKnee(); } catch (_) {}
+        setStatus(T('按露底分布：这张图给不出可信阈值（照建议会把真实脱落一起删掉），沿用当前 ' + S.line + ' px；'
+          + '要改就到「刀缝宽度」表里点一行，或去量尺页量一条刀缝',
+          'By bare distribution: no trustworthy threshold here (following the suggestion would delete real removal) — '
+          + 'keeping the current ' + S.line + ' px; pick a row in the cut-width table or measure a cut on the ruler tab'));
       }
     }
     S.span = r.span;
@@ -4655,3 +4661,27 @@ try { updateKneeHint(); } catch (_) {}
 resizeCanvas();
 syncParams();
 setStatus(T('滚轮缩放 · 中键拖动平移 · 双击适应窗口', 'Wheel to zoom · middle-drag to pan · double-click to fit'));
+
+/* 版本自检：本页的 <meta page-ver> 与服务端 /api/version 不一致时，
+   说明浏览器还拿着旧页面（改了界面却看不见），顶栏给一个「点此刷新」。 */
+async function checkVersion() {
+  try {
+    const r = await fetch('api/version', { cache: 'no-store' });
+    if (!r.ok) return;
+    const j = await r.json();
+    const meta = document.querySelector('meta[name="page-ver"]');
+    const page = meta ? (meta.content || '').trim() : '';
+    const btn = $('#verNew');
+    if (!btn || !page || !j || !j.app) return;
+    if (String(j.app) !== page) {
+      btn.hidden = false;
+      btn.textContent = T(`有新版本 v${j.app}，点此刷新`, `v${j.app} available — click to reload`);
+      btn.onclick = () => location.reload();
+    } else {
+      btn.hidden = true;
+    }
+  } catch (_) { /* 版本自检失败不影响使用 */ }
+}
+try { checkVersion(); } catch (_) {}
+setInterval(() => { try { checkVersion(); } catch (_) {} }, 120000);
+window.addEventListener('focus', () => { try { checkVersion(); } catch (_) {} });
