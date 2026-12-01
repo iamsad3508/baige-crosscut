@@ -3,13 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="page-ver" content="3.0.40">
+<meta name="page-ver" content="3.0.41">
 <title>百格分析 — ASTM D3359 / ISO 2409</title>
-<link rel="stylesheet" href="style.css?v=371">
+<link rel="stylesheet" href="style.css?v=372">
 </head>
 <body>
 <div class="topbar">
-  <div class="brand"><span data-i18n="brand.name">百格分析</span><small id="verTag" data-i18n-tip="ver.tip" title="页面版本：跟服务端不一致说明浏览器用了缓存" style="margin-left:6px;opacity:.7">v3.0.40</small></div>
+  <div class="brand"><span data-i18n="brand.name">百格分析</span><small id="verTag" data-i18n-tip="ver.tip" title="页面版本：跟服务端不一致说明浏览器用了缓存" style="margin-left:6px;opacity:.7">v3.0.41</small></div>
   <button id="verNew" class="ghost" hidden style="border-color:#d29922;color:#d29922"></button>
   <button id="btnOpen" data-i18n="btn.open">打开图片</button>
   <input id="fileInput" type="file" accept="image/*,.dng,.DNG,.raw,.cr2,.nef,.arw" hidden>
@@ -133,9 +133,6 @@
         <div class="row tight" style="justify-content:space-between">
           <h4 style="margin:0" data-i18n="pick.h">颜色样本</h4>
           <span class="muted" style="font-size:11px;flex:1 1 auto;text-align:right" data-i18n="pick.side">点色块可选中，再改它的类型</span>
-          <label class="switch basicOnly" style="flex:0 0 auto;margin-left:6px" data-i18n-tip="pick.canvas.tip" title="勾上后，在图上点一下取一个颜色；吸到两个颜色就自动关掉">
-            <input type="checkbox" id="chkPick"> <span data-i18n="pick.canvas">图上点色</span>
-          </label>
         </div>
         <div class="samples" id="sampleList"><div class="empty" data-i18n="pick.empty">还没有样本：图上点一下完好漆膜，再点一下露底基材</div></div>
         <div class="row tight" style="margin-top:6px">
@@ -287,8 +284,8 @@
     </div>
   </aside>
 </main>
-<script src="i18n.js?v=371"></script>
-<script src="app.js?v=371"></script>
+<script src="i18n.js?v=372"></script>
+<script src="app.js?v=372"></script>
 <!-- 后台在算什么：左下角常驻，带秒数（用户看不到这个就会以为挂掉了）。
      放在提示条上方 52px，别压 #hint（bottom:12px 高 31px）。 -->
 <style>

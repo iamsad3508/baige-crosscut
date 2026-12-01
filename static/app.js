@@ -2936,7 +2936,7 @@ async function pickAt(ex, ey) {
     setStatus(T(`取到 ${r.role_name} RGB(${r.rgb.join(',')}) ${r.note}`,
                 `Sampled ${r.role_name} RGB(${r.rgb.join(',')}) ${r.note}`) +
       (autoApplied ? T(`　自动容差 → ${S.tol}`, ` · auto tolerance → ${S.tol}`) : ''));
-    if (S.samples.length >= 2) { try { stopPickIfAuto(); } catch (_) {} analyze(); } else setResult(T('再点一下另一个颜色：' +
+    if (S.samples.length >= 2) analyze(); else setResult(T('再点一下另一个颜色：' +
       (S.samples[0].role === 'coat' ? '露底基材' : '完好漆膜'),
       'Now click the other one: ' + (S.samples[0].role === 'coat' ? 'exposed substrate' : 'intact coating')));
   } catch (err) { setStatus(T('吸色失败：', 'Sampling failed: ') + err.message); }
@@ -3496,6 +3496,7 @@ function resetColourState() {
 
 function syncSampleUI() {
   updateKneeHint();
+  const pk0 = $('#pane-pick'); if (pk0) pk0.classList.toggle('nocolor', !S.samples.length);
   const box = $('#sampleList');
   if (!S.samples.length) {
     box.innerHTML = '<div class="empty">' + T('还没有样本：图上点一下完好漆膜，再点一下露底基材',
@@ -5020,27 +5021,15 @@ function renderBasicAuto() {
     + '　·　' + T('纯度 ', 'purity ') + (Math.round(S.purity * 100) / 100).toFixed(2);
 }
 
-/* 简单模式顶部那排「当前操作」已取消；吸色改由「颜色样本」标题旁的「图上点色」开关进入，
-   吸到两个颜色自动切回框选——画布默认永远是框选。 */
-function stopPickIfAuto() {
-  const c = $('#chkPick');
-  if (!c || !c.checked) return;
-  c.checked = false;
-  const tab = $$('.tabs button').find(x => x.dataset.tab === 'roi');
-  if (tab) tab.click();
-  setStatus(T('已吸到两个颜色，画布回到框选：在图上拖出划格区',
-    'Two colours sampled — back to framing: drag a region on the photo'));
-}
-
 function applyUiMode(m) {
   const basic = m !== 'pro';
   document.body.classList.toggle('ui-basic', basic);
-  // 切档时把「图上点色」收掉：否则专业模式下画布还在取色，用户拖框会变成点色
-  if ($('#chkPick')) $('#chkPick').checked = false;
+  // 简单模式没有取色入口：切档时若画布还停在 pick，拉回框选
   if (S.mode === 'pick') {
     const tb = $$('.tabs button').find(x => x.dataset.tab === 'roi');
     if (tb) tb.click();
   }
+  const pk = $('#pane-pick'); if (pk) pk.classList.toggle('nocolor', !S.samples.length);
   $$('#uiModeSw button').forEach(b => b.classList.toggle('on', b.dataset.uimode === (basic ? 'basic' : 'pro')));
   if (basic) {
     S.semi = true; S.detail = false; S.blocksOn = false;
@@ -5065,14 +5054,6 @@ function applyUiMode(m) {
 $$('#uiModeSw button').forEach(b => {
   b.onclick = e => { e.preventDefault(); applyUiMode(b.dataset.uimode); };
 });
-/* 简单模式「图上点色」：勾上 = 画布进入取色；吸到两个颜色自动收回框选 */
-if ($('#chkPick')) $('#chkPick').onchange = e => {
-  const on = e.target.checked;
-  const tab = $$('.tabs button').find(x => x.dataset.tab === (on ? 'pick' : 'roi'));
-  if (tab) tab.click();
-  if (on) setStatus(T('在图上点一下：第一下漆膜、第二下基材（吸到两个自动结束）',
-    'Click a colour on the photo: coating first, substrate second (stops after two)'));
-};
 /* 简单模式的三步提示：× 关掉后记住（跟量尺/块确认的用法说明同一套做法） */
 (function bindBasicGuide() {
   const box = $('#guideBasic'), btn = $('#guideBasicX');
