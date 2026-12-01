@@ -564,15 +564,24 @@ function setGridCard(g) {
   if (pc) pc.textContent = `${pct.toFixed(2)}% ${T('脱落（按标准百格）', 'removal (standard cross-cut)')}`;
   const box = $('#resCardRows');
   if (box) {
-    const rows = S.rois.map((_, i) =>
-      `<div class="rrow"><span>R${i + 1} (${g.cols}×${g.rows}, ${(g.cells || []).length}${T('格', ' cells')})</span><span>${pct.toFixed(2)}%</span>`
-      + `<span class="rg ${gcls(grd)}">${grd}</span></div>`);
-    if (S.rois.length > 1) {
-      rows.push(`<div class="rrow" style="border-top:1px dashed var(--line);margin-top:3px;padding-top:3px">`
-        + `<span>${window.t('res.total')}</span><span>${pct.toFixed(2)}%</span>`
-        + `<span class="rg ${gcls(grd)}">${grd}</span></div>`);
-    } else if (!rows.length) {
-      rows.push(`<div class="rrow"><span>${g.cols}×${g.rows} (${(g.cells || []).length}${T('格', ' cells')})</span><span>${pct.toFixed(2)}%</span>`
+    // 一格一行：标签写成「R1 · 20×21 · 191格」放进 auto 列（.gmrow），
+    // 原来塞进 34px 的 R1 列，一长就被挤成「20×21,」/「191」/「格）」三行。
+    const nC = (g.cells || []).length;
+    const _row = (name, p, gr, ncell, extra) =>
+      `<div class="rrow gmrow"${extra || ''}><span class="gmlbl">${name} · ${g.cols}×${g.rows} · ${ncell}${T('格', ' cells')}</span>`
+      + `<span>${(+p || 0).toFixed(2)}%</span><span class="rg ${gcls(gr)}">${gr}</span></div>`;
+    const rs = (Array.isArray(g.rois) ? g.rois : []).filter(r => r && r.pct != null);
+    let rows;
+    if (rs.length) {
+      rows = rs.map(r => _row('R' + (r.i + 1), r.pct, r.grade || '—',
+                              r.cells != null ? r.cells : nC));
+    } else {
+      rows = S.rois.map((_, i) => _row('R' + (i + 1), pct, grd, nC));
+      if (!rows.length) rows = [_row('R1', pct, grd, nC)];
+    }
+    if (rs.length > 1 || S.rois.length > 1) {
+      rows.push(`<div class="rrow gmrow" style="border-top:1px dashed var(--line);margin-top:3px;padding-top:3px">`
+        + `<span class="gmlbl">${window.t('res.total')}</span><span>${pct.toFixed(2)}%</span>`
         + `<span class="rg ${gcls(grd)}">${grd}</span></div>`);
     }
     box.innerHTML = rows.join('');

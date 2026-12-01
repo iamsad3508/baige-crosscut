@@ -196,6 +196,12 @@ button{white-space:nowrap}
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .resrows{margin-top:5px;font-size:12px;color:var(--ink2);font-variant-numeric:tabular-nums}
 .resrows .rrow{display:grid;grid-template-columns:34px 1fr auto;gap:8px;padding:1px 0}
+/* 标准百格的标签（R1 · 20×21 · 191格）比「R1」长得多：整段不折行，宽度自适应，
+   百分比列继续 1fr 撑开 —— 否则会被 34px 那一列挤成三行 */
+.resrows .rrow.gmrow{grid-template-columns:auto 1fr auto}
+.resrows .rrow.gmrow>.gmlbl{white-space:nowrap;color:var(--muted);font-size:11.5px;align-self:center}
+/* 百分比靠右对齐：不同行标签长短不一，靠左会让数字左右浮动 */
+.resrows .rrow.gmrow>span:nth-child(2){text-align:right}
 .resrows .rrow .rg{font-weight:700}
 .copybtn{margin-left:auto;font-size:11.5px;padding:3px 9px;border-radius:6px;white-space:nowrap}
 .copybtn.ok{color:#1a7f37;border-color:#9fd8b3;background:#e9f7ee}
