@@ -3496,11 +3496,12 @@ function resetColourState() {
 
 function syncSampleUI() {
   updateKneeHint();
-  const pk0 = $('#pane-pick'); if (pk0) pk0.classList.toggle('nocolor', !S.samples.length);
   const box = $('#sampleList');
   if (!S.samples.length) {
-    box.innerHTML = '<div class="empty">' + T('还没有样本：图上点一下完好漆膜，再点一下露底基材',
-      'No colour samples yet — click the intact coating, then the exposed substrate') + '</div>';
+    box.innerHTML = '<div class="empty">' + (uiIsBasic()
+      ? T('还没有颜色样本', 'No colour samples yet')
+      : T('还没有样本：图上点一下完好漆膜，再点一下露底基材',
+          'No colour samples yet — click the intact coating, then the exposed substrate')) + '</div>';
     $('#spanInfo').textContent = T('样本间距：—（先吸漆膜和基材）', 'Colour distance: — (sample coating and substrate first)');
     return;
   }
@@ -5029,7 +5030,6 @@ function applyUiMode(m) {
     const tb = $$('.tabs button').find(x => x.dataset.tab === 'roi');
     if (tb) tb.click();
   }
-  const pk = $('#pane-pick'); if (pk) pk.classList.toggle('nocolor', !S.samples.length);
   $$('#uiModeSw button').forEach(b => b.classList.toggle('on', b.dataset.uimode === (basic ? 'basic' : 'pro')));
   if (basic) {
     S.semi = true; S.detail = false; S.blocksOn = false;
@@ -5045,6 +5045,7 @@ function applyUiMode(m) {
   if ($('#chkSemi')) $('#chkSemi').checked = S.semi;
   if ($('#chkDetail')) $('#chkDetail').checked = S.detail;
   if ($('#chkBlocks')) $('#chkBlocks').checked = S.blocksOn;
+  try { syncSampleUI(); } catch (_) {}     // 空态文案按档位分（简单模式不教"点图上颜色"）
   try { renderBlocks(); } catch (_) {}
   try { renderResult(); } catch (_) {}
   try { renderBasicAuto(); } catch (_) {}

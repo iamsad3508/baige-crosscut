@@ -189,8 +189,6 @@ body.ui-basic .filebar button.ghost:hover{background:rgba(255,255,255,.08)}
 body.ui-basic label.basicOnly{display:inline-flex}
 /* 提示条的 × 必须真的关得掉：.basicOnly 的 display:block 会压过 .guide.hide */
 body.ui-basic .basicOnly.hide{display:none!important}
-/* 简单模式没有取色入口：没有颜色样本时整块不占地方（也不显示“图上点一下…”那句） */
-body.ui-basic #pane-pick.nocolor{display:none!important}
 /* ---------- 记录抽屉 ---------- */
 .drawer{position:fixed;left:0;top:0;bottom:0;width:392px;max-width:94vw;background:#fff;
   border-right:1px solid var(--line);box-shadow:0 8px 30px rgba(0,0,0,.18);
