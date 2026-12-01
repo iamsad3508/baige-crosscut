@@ -149,7 +149,8 @@ button{white-space:nowrap}
 
 @media (max-width:820px){
   .side{width:300px;flex-basis:300px}
-  .brand small{display:none}
+  .brand small:not(#verTag){display:none}
+  #verTag{display:inline;font-size:10px;opacity:.8}
 }
 
 /* ---------- 界面模式：简单 / 专业 ----------
@@ -251,7 +252,7 @@ body.ui-basic .basicOnly.hide{display:none!important}
 #summary{max-width:min(52vw,560px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 @media (max-width:1180px){ #summary{display:none} }
 /* 英文/窄屏时顶栏会挤：先收标准副标题（页内两处仍写着），再收间距 */
-@media (max-width:1360px){ .topbar{gap:6px} .brand small{display:none} }
+@media (max-width:1360px){ .topbar{gap:6px} .brand small{font-size:10px;opacity:.75} }
 
 /* 上传进度 */
 .upwrap{position:fixed;inset:0;z-index:80;display:flex;align-items:center;justify-content:center;
@@ -295,9 +296,14 @@ body.ui-basic .basicOnly.hide{display:none!important}
 
 /* ---------- 手机 / 窄屏 ---------- */
 @media (max-width: 860px){
-  .topbar{flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;gap:6px;padding:0 8px;-webkit-overflow-scrolling:touch}
+  /* 手机：顶栏改成可折行（原来 nowrap+overflow-x:auto，右侧「简单/专业」被推到屏幕外，
+     用户看不到版本也切不了模式）；折行后一行放不下就换行，全部可见 */
+  .topbar{flex-wrap:wrap;overflow:visible;height:auto;min-height:48px;gap:6px;row-gap:5px;padding:6px 8px}
+  .topbar .spacer{display:none}
+  .topbar .uimode{margin-left:auto}
   .topbar .brand{flex:0 0 auto;font-size:13px}
-  .topbar .brand small{display:none}
+  .topbar .brand small:not(#verTag){display:none}
+  #verTag{display:inline;font-size:10px;opacity:.8}
   .topbar>button{padding:6px 9px;font-size:12px}
   #summary{display:none}
   .switch{white-space:nowrap;flex:0 0 auto}

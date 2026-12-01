@@ -2013,7 +2013,9 @@ async function upload(file) {
     const resTxt = (meta.default_res === 'full') ? T('全画质', 'full resolution') : (T('长边 ', 'long edge ') + meta.default_res);
     setResult(T(`已打开：${meta.name}\n原图 ${meta.ow}×${meta.oh} → 分析 ${meta.w}×${meta.h}（${resTxt}）\n` +
       (meta.dng ? `DNG：${meta.dng}\n` : '') +
-      `\n下一步：切到「吸色」页 → 在完好漆膜上点一下，在露底基材上点一下 → 回「框选」页框出划格区。`,
+      (uiIsBasic()
+        ? `\n下一步：在图上拖出划格区，松手就自动出结果。`
+        : `\n下一步：切到「吸色」页 → 在完好漆膜上点一下，在露底基材上点一下 → 回「框选」页框出划格区。`),
       `Opened: ${meta.name}\noriginal ${meta.ow}×${meta.oh} → analysed ${meta.w}×${meta.h} (${resTxt})\n` +
       (meta.dng ? `DNG: ${meta.dng}\n` : '') +
       `\nNext: go to “Pick” → click the intact coating, click the exposed substrate → back to “Frame” and frame the cross-hatch area.`));
@@ -2879,9 +2881,9 @@ async function runSemi() {
       const ps = r.ignored.map(o => `${o.pct}%`).join('、');
       const at = r.note ? 1 : 0;
       S.lines.splice(at, 0, T(`· 程序自动忽略了 ${r.ignored.length} 类颜色（占选区 ${ps}）`
-        + `——在「吸色」页可改角色或删除`,
+        + (uiIsBasic() ? `——在「颜色样本」里可改角色或删除` : `——在「吸色」页可改角色或删除`),
         `· ${r.ignored.length} colour cluster(s) were ignored automatically (${ps} of the region)`
-        + ` — change the role or delete them on the “Pick” tab`));
+        + (uiIsBasic() ? ` — change or delete them in “Colour samples”` : ` — change the role or delete them on the “Pick” tab`)));
     }
     // 新加的框会让整张图重新认色（KMeans 跑全部选区的并集），旧 ROI 的数字可能跟着变——明说，别让它悄悄变
     if (prevRows && prevRows.length && prevRows.length < r.rows.length) {
@@ -3295,7 +3297,7 @@ function clearImageState() {
   try { renderCalib(); } catch (_) {}
   S.suggestHold = null;
   clearTimeout(S.rulerFadeT);
-  setResult(T('打开图片 → 吸两个颜色 → 框出划格区 → 计算\n', 'Open image → sample two colours → frame the cross-hatch area → calculate\n'));
+  renderResultPlaceholder();     // 简单模式写两步、专业模式写四段
   setStatus('');
   const set = (id, t) => { const e = $(id); if (e) e.textContent = t; };
   const sum = $('#summary');
@@ -4363,7 +4365,9 @@ async function openRecord(rid) {
               `Record had a model grid ${S.gmRec.cols}×${S.gmRec.rows} (${fmt(gp1, 2)}%) — restored`));
       }
     }
-    else setResult(T(`已打开记录：${S.name}\n${rec.created || ''}\n参数已恢复（吸色 ${S.samples.length} 个、阈值 ${S.line}、容差 ${S.tol}），点「计算」出结果。`,
+    else setResult(T(`已打开记录：${S.name}\n${rec.created || ''}\n` + (uiIsBasic()
+        ? `参数已恢复，点「计算」出结果。`
+        : `参数已恢复（吸色 ${S.samples.length} 个、阈值 ${S.line}、容差 ${S.tol}），点「计算」出结果。`),
       `Record opened: ${S.name}\n${rec.created || ''}\nParameters restored (${S.samples.length} colour samples, threshold ${S.line}, tolerance ${S.tol}). Press “Calculate” for the result.`));
   } catch (e) {
     if (e && e.name === 'AbortError') setStatus(T('已取消', 'Cancelled'));
@@ -5022,6 +5026,16 @@ function renderBasicAuto() {
     + '　·　' + T('纯度 ', 'purity ') + (Math.round(S.purity * 100) / 100).toFixed(2);
 }
 
+/* 结果栏空态那句：简单模式只讲两步，专业模式保留原来的四段流程 */
+function renderResultPlaceholder() {
+  const el = $('#result'); if (!el) return;
+  if (S.total || S.gm || (S.lines && S.lines.length)) return;   // 已经有结果/诊断：别覆盖
+  el.textContent = uiIsBasic()
+    ? T('打开图片 → 在图上拖出划格区 → 出结果', 'Open image → drag a region on the photo → result appears')
+    : T('打开图片 → 吸两个颜色 → 框出划格区 → 计算', 'Open image → sample two colours → frame the cross-hatch area → calculate');
+  el.style.display = '';          // 换图/清空后这句要能看见（有结果时 renderResult 会自己收起）
+}
+
 function applyUiMode(m) {
   const basic = m !== 'pro';
   document.body.classList.toggle('ui-basic', basic);
@@ -5046,6 +5060,7 @@ function applyUiMode(m) {
   if ($('#chkDetail')) $('#chkDetail').checked = S.detail;
   if ($('#chkBlocks')) $('#chkBlocks').checked = S.blocksOn;
   try { syncSampleUI(); } catch (_) {}     // 空态文案按档位分（简单模式不教"点图上颜色"）
+  try { renderResultPlaceholder(); } catch (_) {}
   try { renderBlocks(); } catch (_) {}
   try { renderResult(); } catch (_) {}
   try { renderBasicAuto(); } catch (_) {}
