@@ -348,6 +348,18 @@ function drawModelGrid() {
   const dg = S.gmDrag || {};
   const gx = dg.kind === 'move' ? dg.gdx : 0, gy = dg.kind === 'move' ? dg.gdy : 0;
   const sh = q => (gx || gy) ? q.map(p => [p[0] + gx, p[1] + gy]) : q;
+  // 刀带和格子只画在选区里面：多选区不能按「所有框的 min/max xy」铺满（会盖住两框之间的
+  // 空档、以及框外的区域），带角度的框也要按它自己的斜边裁。多个子路径一起 clip = 并集。
+  if (S.rois.length) {
+    ctx.beginPath();
+    for (const r of S.rois) {
+      const cps = cornersOf(r).map(p => toScreen(p.x, p.y));
+      ctx.moveTo(cps[0].x, cps[0].y);
+      for (let i2 = 1; i2 < cps.length; i2++) ctx.lineTo(cps[i2].x, cps[i2].y);
+      ctx.closePath();
+    }
+    ctx.clip();
+  }
   // 刀缝带：给定宽度，所见即所扣。
   // 带内**不铺露底红**：红色是「露底/脱落」标记，可刀缝里本来就该是缝；
   // 半透明橙直接盖在红上会串成橙红，一眼看不出缝在哪。所以先把所有带子合成一条路径，
@@ -467,13 +479,16 @@ function gmSummary(g) {
     return T('完整百格已识别（' + n + ' 格），请先吸取漆膜和基材颜色',
              'Complete grid detected (' + n + ' cells), sample coating & substrate colours first');
   }
+  const _rs = (Array.isArray(g.rois) ? g.rois : []).filter(r => r && r.pct != null);
+  const _per = _rs.length > 1 ? ' · ' + _rs.map(r => `R${r.i + 1} ${fmt(r.pct, 2)}%`).join(' / ') : '';
   return T('脱落率 ', 'removal ') + fmt(g.total.pct, 2) + '% · '
     + (g.total.pct_eq != null && Math.abs(g.total.pct_eq - g.total.pct) >= 0.8
        ? T('等格平均 ', 'cell-avg ') + fmt(g.total.pct_eq, 1) + '% · ' : '')
     + T('有效格 ', 'cells ') + n + '（' + g.cols + '×' + g.rows + '）· '
     + T('刀宽 ', 'blade ') + Math.round(g.k) + 'px · '
     + T('未脱落 ', 'intact ') + intact + '/' + n
-    + (gone ? ' · ' + T('重度脱落 ', 'severe ') + gone : '');
+    + (gone ? ' · ' + T('重度脱落 ', 'severe ') + gone : '')
+    + _per;
 }
 
 /* 自动分色：按亮度把选区像素分两簇给一对色样。只是起点，图上点一下可改 */
@@ -2554,11 +2569,17 @@ $('#resCopy').onclick = async () => {
   const pc = v => (v === undefined || v === null) ? '' : fmt(v, 2) + '%';
   let out;
   if (gm) {
-    // 标准百格是一次统计（整组选区合成一个数），别硬拆成每个框一行
-    const n = S.rois.length;
-    const name = n > 1 ? `R1..R${n}` : 'R1';
-    out = [[name, pc(gm.total.pct), gm.grade || gm.total.astm || ''].join('\t'),
-           [T('格数', 'cells'), (gm.cells || []).length, `${gm.cols}×${gm.rows}`].join('\t')];
+    // 标准百格：多选区就一个框一行（服务端按框分开统计），最后一行合计；
+    // 和像素判法保持同一套「选区 / 脱落率 / 等级」三列，粘进 Excel 直接分列。
+    const rs = (Array.isArray(gm.rois) ? gm.rois : []).filter(r => r && r.pct != null);
+    if (rs.length > 1) {
+      out = rs.map(r => ['R' + (r.i + 1), pc(r.pct), r.grade || ''].join('\t'));
+      out.push([T('合计', 'Total'), pc(gm.total.pct), gm.grade || ''].join('\t'));
+    } else {
+      const r0 = rs[0];
+      out = [['R1', pc(r0 ? r0.pct : gm.total.pct), (r0 && r0.grade) || gm.grade || ''].join('\t'),
+             [T('合计', 'Total'), pc(gm.total.pct), gm.grade || ''].join('\t')];
+    }
   } else {
     out = (S.rows || []).map((r, i) => ['R' + (i + 1), pc(r.pct), r.astm || ''].join('\t'));
     out.push([T('合计', 'Total'), pc(S.total.pct), S.total.astm || ''].join('\t'));
@@ -3185,9 +3206,17 @@ function refreshRoiList() {
   }
   box.innerHTML = '';
   S.rois.forEach((r, i) => {
-    const st = (S.exmode === 'grid')
-      ? (S.gm && S.gm.total && S.gm.total.pct != null ? { pct: S.gm.total.pct, astm: S.gm.grade || '—' } : null)
-      : ((S.rows && S.rows.length === S.rois.length) ? S.rows[i] : null);
+    let st;
+    if (S.exmode === 'grid') {
+      // 标准百格：多选区时一框一个数（服务端 out.rois 按框分开统计），
+      // 只有单选区或服务端没给逐框数据时才退回整组的总数。
+      const gr = (S.gm && Array.isArray(S.gm.rois)) ? S.gm.rois.find(x => x.i === i) : null;
+      st = (gr && gr.pct != null) ? { pct: gr.pct, astm: gr.grade || '—' }
+         : ((S.gm && S.gm.total && S.gm.total.pct != null && S.rois.length === 1)
+            ? { pct: S.gm.total.pct, astm: S.gm.grade || '—' } : null);
+    } else {
+      st = (S.rows && S.rows.length === S.rois.length) ? S.rows[i] : null;
+    }
     const el = document.createElement('div');
     el.className = 'roiitem' + (i === S.sel ? ' on' : '');
     el.innerHTML = `<span class="nm">R${i + 1}</span>

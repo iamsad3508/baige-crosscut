@@ -65,7 +65,7 @@ MAX_ROI_PIXELS = 8_000_000
 
 # 算法版本：每次改动会影响判级数值的代码（吸色、容差、刀缝、判级阈值）就 +1。
 # 记录里存的是当时的版本，重开时能看出"数字为什么和存档不一样"。
-APP_VERSION = "3.0.26"      # 软件版本（发版时改；页面 <meta name="page-ver"> 与之不符就会提示刷新）
+APP_VERSION = "3.0.28"      # 软件版本（发版时改；页面 <meta name="page-ver"> 与之不符就会提示刷新）
 ALGO_VERSION = "2.17"      # 算法版本（改判级数值就 +1）
 
 app = FastAPI(title="百格分析", docs_url=None, redoc_url=None, openapi_url=None)
@@ -3940,7 +3940,7 @@ def _wire_line(view, L):
             "p1": [round(p1[0], 1), round(p1[1], 1)]}
 
 
-def _line_model(view, labels, roles, union, lines, k, allow_flip=False):
+def _line_model(view, labels, roles, union, lines, k, allow_flip=False, roi_masks=None):
     """逐线模式的统计：两族线求交成四边形格子，逐格数「格内剩余漆膜」。
 
     与 _grid_model 的区别：这里没有 cols/rows/公共角度，格子是任意四边形
@@ -4046,7 +4046,18 @@ def _line_model(view, labels, roles, union, lines, k, allow_flip=False):
         if full_px < 4 or in_px < 0.90 * full_px:
             continue
         mm_valid = mm_full & u_sub
-        raw_records.append((c, q, x0, y0, x1, y1, mm_valid, full_px))
+        # 这一格归哪个选区：多选区时要把统计分开（整组合成一个数用户没法用），
+        # 并且要求这一格 ≥90% 落在那一个选区里，跨框/落在框与框之间的空档就不算数。
+        ri = -1
+        if roi_masks:
+            _best, _bestp = -1, 0
+            for _ri, _m in enumerate(roi_masks):
+                _cnt = int((mm_full & _m[y0:y1, x0:x1]).sum())
+                if _cnt > _bestp:
+                    _bestp, _best = _cnt, _ri
+            if _bestp >= 0.90 * full_px:
+                ri = _best
+        raw_records.append((c, q, x0, y0, x1, y1, mm_valid, full_px, ri))
 
     # 剔除因透视外沿/异常畸变导致的极小残缺边缘格（< 中位几何面积的 45% 视为不成格）
     if len(raw_records) >= 4:
@@ -4057,7 +4068,9 @@ def _line_model(view, labels, roles, union, lines, k, allow_flip=False):
     tot_sub_kept = 0.0 # 扣除刀缝带内的露底后，剩余的格内露底（含刀口崩边）
     tot_k = 0.0        # 未脱落漆膜像素（扣刀带后）
     tot_band_sub = 0.0
-    for c, q, x0, y0, x1, y1, mm_valid, _full_px in raw_records:
+    _ri_stat = {}      # 每个选区自己的：分母面积 / 剩余露底 / 未脱落 / 格数
+    for rec in raw_records:
+        c, q, x0, y0, x1, y1, mm_valid, _full_px, _ri = rec
         wq = [[round(view.to_wire(p[0], p[1])[0], 1), round(view.to_wire(p[0], p[1])[1], 1)] for p in q]
         if not has_cls:
             out_cells.append({"i": c["i"], "j": c["j"], "quad": wq, "area": 0.0,
@@ -4075,6 +4088,7 @@ def _line_model(view, labels, roles, union, lines, k, allow_flip=False):
         kept_after_c = float((coat[y0:y1, x0:x1] & pp_all & ~bm_sub).sum())
         cell_pct = 100.0 * rem_sub_c / denom_c
         out_cells.append({"i": c["i"], "j": c["j"], "quad": wq, "clipped": False,
+                          "roi": _ri,
                           "area": round(denom_c * sc * sc, 1),
                           "kept": round(kept_after_c * sc * sc, 1),
                           "pct": cell_pct})
@@ -4082,6 +4096,9 @@ def _line_model(view, labels, roles, union, lines, k, allow_flip=False):
         tot_sub_kept += rem_sub_c
         tot_k += kept_after_c
         tot_band_sub += band_sub_c
+        if _ri >= 0:
+            _s = _ri_stat.setdefault(_ri, {"a": 0.0, "sub": 0.0, "kept": 0.0, "n": 0})
+            _s["a"] += denom_c; _s["sub"] += rem_sub_c; _s["kept"] += kept_after_c; _s["n"] += 1
 
     if not out_cells:
         return {"ok": False, "warn": "grid.nocells",
@@ -4131,6 +4148,14 @@ def _line_model(view, labels, roles, union, lines, k, allow_flip=False):
                                  round(view.to_wire(p[0], p[1])[1], 1)] for p in bands[i]]}
                       for i, L in enumerate(A + B)],
             "cells": out_cells,
+            # 多选区：每框一行（各自的分母/露底/格数），前端列表与复制都按它走
+            "rois": [{"i": _i, "cells": _v["n"],
+                      "pct": (100.0 * _v["sub"] / max(_v["a"], 1.0)) if has_cls else None,
+                      "grade": (cc.astm_class(100.0 * _v["sub"] / max(_v["a"], 1.0))
+                                if has_cls else None),
+                      "area": round(_v["a"] * sc * sc, 1),
+                      "kept": round(_v["kept"] * sc * sc, 1)}
+                     for _i, _v in sorted(_ri_stat.items())],
             # 期望格子数 vs 实际：差出来的那些是被「面积太小 / 落在选区外」丢掉的，
             # 前端要照着提示，否则用户只看到格子数少、不知道是线的问题
             "k_used": round(float(view.len_out(k)), 2),
@@ -4982,7 +5007,8 @@ def api_grid(req: GridReq):
             _k_auto = True
         else:
             k = float(view.len_in(_k_in))
-        out = _line_model(view, labels, roles, union, lines, k, allow_flip=bool(req.roles_auto))
+        out = _line_model(view, labels, roles, union, lines, k, allow_flip=bool(req.roles_auto),
+                          roi_masks=(masks if len(masks) > 1 else None))
         out["k_auto"] = bool(_k_auto)
         out["k_est"] = round(float(view.len_out(_kest)), 1) if _kest > 0 else None
         if (not req.lines) and req.auto_lines:
