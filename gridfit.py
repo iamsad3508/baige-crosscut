@@ -583,25 +583,3 @@ def trace_grid(gray, angle, center, box, cols, rows):
         out["qual_" + tag] = round(qual, 2)
     return out
 
-    for tag, (cont, dark), n_need, off, span, blo, bhi in (
-            ("x", px, cols + 1, ix0, ix1 - ix0, ix0, ix1),
-            ("y", py, rows + 1, iy0, iy1 - iy0, iy0, iy1)):
-        score = _smooth1d(cont * dark, 1.0)
-        pitch0 = span / max(1, n_need - 1)
-        cands = _centroids(cont, dark, score, 1, score.size - 1, pitch0)
-        # 只留连续性够的、且不至于挤在一起
-        cands = [c for c in cands if cont[int(round(c[0]))] >= 0.45]
-        keep, last = [], -1e9
-        for c in sorted(cands):
-            if c[0] - last >= 0.45 * pitch0:
-                keep.append(c)
-                last = c[0]
-        # 边界要用各自的轴（这里以前两个方向都传了 x 的边界，y 方向走两步就被判出界）
-        centers, pitch = _walk(keep, n_need, (blo - off) * norm, (bhi - off) * norm, pitch0 * norm)
-        ok = len(centers) == n_need
-        out["ok_" + tag] = ok
-        out[("xb" if tag == "x" else "yb")] = [c / norm + off for c in centers] if ok else []
-        out["n_" + tag] = len(centers)
-        out["pitch_" + tag] = round(pitch / norm, 1)
-        out["cont_" + tag] = round(float(np.median([cont[int(round(c))] for c in centers])), 2) if centers else 0.0
-    return out

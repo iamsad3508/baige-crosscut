@@ -65,7 +65,7 @@ MAX_ROI_PIXELS = 8_000_000
 
 # 算法版本：每次改动会影响判级数值的代码（吸色、容差、刀缝、判级阈值）就 +1。
 # 记录里存的是当时的版本，重开时能看出"数字为什么和存档不一样"。
-APP_VERSION = "3.0.35"      # 软件版本（发版时改；页面 <meta name="page-ver"> 与之不符就会提示刷新）
+APP_VERSION = "3.0.36"      # 软件版本（发版时改；页面 <meta name="page-ver"> 与之不符就会提示刷新）
 ALGO_VERSION = "2.17"      # 算法版本（改判级数值就 +1）
 
 app = FastAPI(title="百格分析", docs_url=None, redoc_url=None, openapi_url=None)
@@ -3371,43 +3371,85 @@ def _report_data(sess, req):
             if _gray.ndim == 3:
                 _gray = _gray.mean(2)
             _sub = np.ascontiguousarray(_gray[gy0:gy1, gx0:gx1]).clip(0, 255).astype(np.uint8)
-            _det = lf.detect_lines_v2(_sub.astype(np.float32), (0, 0, _sub.shape[1], _sub.shape[0]))
-            if _det.get("ok"):
-                def _mv(lst):
-                    out = []
-                    for Ln in lst or []:
-                        p0, p1 = Ln["p0"], Ln["p1"]
-                        q0 = [p0[0] + gx0, p0[1] + gy0]
-                        q1 = [p1[0] + gx0, p1[1] + gy0]
-                        a = math.degrees(math.atan2(q1[1] - q0[1], q1[0] - q0[0]))
-                        r_ = math.radians(a)
-                        out.append({"ang": a, "rho": -q0[0] * math.sin(r_) + q0[1] * math.cos(r_),
-                                    "p0": q0, "p1": q1})
-                    return out
-                _lines = {"a": _mv(_det.get("a")), "b": _mv(_det.get("b"))}
-                _G = _line_model(view, labels, roles, union_g, _lines, k_view, allow_flip=True)
-                if _G.get("ok"):
-                    grid_info = _G
-                    pct = _G["total"]["pct"]
-                    _coat = np.zeros(shape2, bool)
-                    _sb = np.zeros(shape2, bool)
-                    for _j, _r in enumerate(roles):
-                        if _r == cc.ROLE_COAT:
-                            _coat |= (labels == _j)
-                        elif _r == cc.ROLE_SUB:
-                            _sb |= (labels == _j)
-                    _cpx = int((_coat & union_g).sum())
-                    _spx = int((_sb & union_g).sum())
-                    _ncell = len(_G.get("cells") or [])
-                    rows = [{"area": _G["total"]["area"], "coat_px": _cpx, "sub_raw": _spx,
-                             "sub_open": max(0.0, _G["total"]["area"] - _G["total"]["kept"]),
-                             "unassigned": int((labels == -1)[union_g].sum()),
-                             "pct_raw": 100.0 * _spx / max(1, _cpx + _spx),
-                             "pct": pct, "n_cells": _ncell}]
-                    tot = {"coat_px": _cpx, "sub_raw": _spx, "sub_open": 0,
-                           "area": _G["total"]["area"], "unassigned": rows[0]["unassigned"],
-                           "n_line": 0, "line_area": 0, "trans": 0, "thist": None,
-                           "loc_med": None, "loc_alt_open": 0}
+
+            def _mv_g(lst, _ox, _oy):
+                out = []
+                for Ln in lst or []:
+                    p0, p1 = Ln["p0"], Ln["p1"]
+                    q0 = [p0[0] + _ox, p0[1] + _oy]
+                    q1 = [p1[0] + _ox, p1[1] + _oy]
+                    a = math.degrees(math.atan2(q1[1] - q0[1], q1[0] - q0[0]))
+                    r_ = math.radians(a)
+                    out.append({"ang": a, "rho": -q0[0] * math.sin(r_) + q0[1] * math.cos(r_),
+                                "p0": q0, "p1": q1})
+                return out
+
+            _G = None
+            if len(masks) > 1:
+                # 多选区：与 /api/grid 同一口径——逐框独立认线再汇总。并集整块认线会让 R1 的
+                # 横/竖线延伸进 R2，报告数字就会和界面（逐框认线）对不上。
+                _cells_n, _ok_g, _pc_g = 0, 0, False
+                _area_s = _kept_s = _sub_s = 0.0
+                _cols_m = _rows_m = 0
+                _ks_g = []
+                for _mm in masks:
+                    _yr, _xr = np.where(_mm)
+                    if _xr.size == 0:
+                        continue
+                    _rx0, _rx1 = int(_xr.min()), int(_xr.max()) + 1
+                    _ry0, _ry1 = int(_yr.min()), int(_yr.max()) + 1
+                    _s_r = np.ascontiguousarray(_gray[_ry0:_ry1, _rx0:_rx1]).clip(0, 255).astype(np.uint8)
+                    _det_r = lf.detect_lines_v2(_s_r.astype(np.float32),
+                                                (0, 0, _s_r.shape[1], _s_r.shape[0]))
+                    if not _det_r.get("ok"):
+                        continue
+                    _lines_r = {"a": _mv_g(_det_r.get("a"), _rx0, _ry0),
+                                "b": _mv_g(_det_r.get("b"), _rx0, _ry0)}
+                    _O = _line_model(view, labels, roles, _mm, _lines_r, k_view, allow_flip=True)
+                    if not _O.get("ok") or not (_O.get("cells") or []):
+                        continue
+                    _ok_g += 1
+                    _cells_n += len(_O["cells"])
+                    _area_s += float(_O["total"]["area"])
+                    _kept_s += float(_O["total"]["kept"])
+                    if _O["total"]["pct"] is not None:
+                        _pc_g = True
+                        _sub_s += 0.01 * float(_O["total"]["pct"]) * float(_O["total"]["area"])
+                    _cols_m = max(_cols_m, int(_O.get("cols") or 0))
+                    _rows_m = max(_rows_m, int(_O.get("rows") or 0))
+                    _ks_g.append(float(_O.get("k") or 0.0))
+                if _ok_g and _pc_g:
+                    _G = {"ok": True, "n_cells": _cells_n, "cols": _cols_m, "rows": _rows_m,
+                          "k_used": (sum(_ks_g) / len(_ks_g)) if _ks_g else float(view.len_out(k_view)),
+                          "total": {"pct": 100.0 * _sub_s / max(_area_s, 1e-6),
+                                    "area": _area_s, "kept": _kept_s}}
+            else:
+                _det = lf.detect_lines_v2(_sub.astype(np.float32), (0, 0, _sub.shape[1], _sub.shape[0]))
+                if _det.get("ok"):
+                    _lines = {"a": _mv_g(_det.get("a"), gx0, gy0), "b": _mv_g(_det.get("b"), gx0, gy0)}
+                    _G = _line_model(view, labels, roles, union_g, _lines, k_view, allow_flip=True)
+            if _G is not None and _G.get("ok"):
+                grid_info = _G
+                pct = _G["total"]["pct"]
+                _coat = np.zeros(shape2, bool)
+                _sb = np.zeros(shape2, bool)
+                for _j, _r in enumerate(roles):
+                    if _r == cc.ROLE_COAT:
+                        _coat |= (labels == _j)
+                    elif _r == cc.ROLE_SUB:
+                        _sb |= (labels == _j)
+                _cpx = int((_coat & union_g).sum())
+                _spx = int((_sb & union_g).sum())
+                _ncell = int(_G.get("n_cells", len(_G.get("cells") or [])))
+                rows = [{"area": _G["total"]["area"], "coat_px": _cpx, "sub_raw": _spx,
+                         "sub_open": max(0.0, _G["total"]["area"] - _G["total"]["kept"]),
+                         "unassigned": int((labels == -1)[union_g].sum()),
+                         "pct_raw": 100.0 * _spx / max(1, _cpx + _spx),
+                         "pct": pct, "n_cells": _ncell}]
+                tot = {"coat_px": _cpx, "sub_raw": _spx, "sub_open": 0,
+                       "area": _G["total"]["area"], "unassigned": rows[0]["unassigned"],
+                       "n_line": 0, "line_area": 0, "trans": 0, "thist": None,
+                       "loc_med": None, "loc_alt_open": 0}
     img_a = _plain_png(sess, req)
     img_b, blk = _overlay_png(sess, req)
     ok, why = _credibility(tot)
@@ -3431,7 +3473,7 @@ def _report_data(sess, req):
                  if (req.mode != "grid" or grid_info)
                  else L("按标准百格（未认出线，按像素口径）",
                         "standard cross-cut (lines not found — pixel basis)")),
-        "grid": ({"cells": len(grid_info.get("cells") or []),
+        "grid": ({"cells": int(grid_info.get("n_cells", len(grid_info.get("cells") or []))),
                   "cols": grid_info.get("cols"), "rows": grid_info.get("rows"),
                   "k": grid_info.get("k_used")} if grid_info else None),
         "k": int(req.line_px),
@@ -4207,6 +4249,8 @@ def _line_model(view, labels, roles, union, lines, k, allow_flip=False, roi_mask
             "line_dx": [], "line_dy": [],
             "trace": {"ok_x": True, "ok_y": True, "n_x": len(A), "n_y": len(B),
                       "used_x": True, "used_y": True, "per_line": True},
+            # 弱线剪枝的结果（_weak_* 是在本函数里算的，别贴到 _grid_model 去——那里根本没有这些变量）
+            "weak_lines": {"a": sorted(_weak_i), "b": sorted(_weak_j), "cells": _weak_pruned},
             "roles_flipped": roles_flipped, "cell_coat_frac": (
                 round(float((coat & (union & ~bandm)).sum()) / max(1.0, float((union & ~bandm).sum())), 4)
                 if has_cls else None),
@@ -4389,7 +4433,6 @@ def _grid_model(view, labels, roles, union, bbox, req):
             "shift_dx": shift_dx, "shift_dy": shift_dy,
             "trace": G.get("trace"),
             "roles_flipped": roles_flipped,
-            "weak_lines": {"a": sorted(_weak_i), "b": sorted(_weak_j), "cells": _weak_pruned},
             "cell_coat_frac": (round(cell_coat / max(cell_coat + cell_sub, 1.0), 3) if has_cls else None),
             "need_samples": (not has_cls),
             "total": {"pct": (100.0 * (1.0 - tot_k / max(tot_a, 1.0)) if has_cls else None),
@@ -4862,6 +4905,222 @@ def api_grid(req: GridReq):
                         "p1": list(view.to_wire(_p1[0], _p1[1]))})
         req = req.model_copy(update={"lines": {"a": _aa, "b": _bb}, "auto_lines": False})
 
+    # ── 多选区：每个框各自认线、各自统计（v3.0.36）──────────────────────────────
+    # 以前把所有选区并集的外接框整块丢进 detect_lines_v2：R1 的横/竖线会一路延伸穿过
+    # R2，在 R2 明明没有刀缝的地方硬切出格子、凭空多出线，两框的格数和百分比都被带歪。
+    # 这里逐框单独认线（缓存 key 带上该框的 rx0/ry0/rx1/ry1），再按 c["roi"] 汇总；
+    # 前端本来就按选区裁刀带、按 roi 分 R1/R2 行显示，所以合并后的结构它能直接吃。
+    # 单选区/无选区**不走这里**，下面的原逻辑一字不改（数字与历史 100% 可比）。
+    if len(masks) > 1 and (not req.lines) and req.auto_lines:
+        _dcache = globals().setdefault("_DET_CACHE", {})
+        _k_in = float(req.k_band or req.line_px or 8.0)
+        _want_auto = req.k_auto if req.k_auto is not None else (_k_in <= 1.0)
+        _k_fallback = float(view.len_in(_k_in))
+
+        def _det_frame(rx0, ry0, rx1, ry1):
+            """只在这个框自己的像素上认线（子图坐标），含 8% 内缩兜底与缓存。"""
+            s_r = np.ascontiguousarray(gray[ry0:ry1, rx0:rx1]).clip(0, 255).astype(np.uint8)
+            _h_r, _w_r = s_r.shape[:2]
+            _ck = ("v2r", req.id, req.res, rx0, ry0, _w_r, _h_r)
+            d = _dcache.get(_ck)
+            if d is not None:
+                return d
+            d = lf.detect_lines_v2(s_r.astype(np.float32), (0, 0, _w_r, _h_r))
+            if not d.get("ok"):
+                _mw = int(round(_w_r * 0.04))
+                _mh = int(round(_h_r * 0.04))
+                if _w_r - 2 * _mw >= 40 and _h_r - 2 * _mh >= 40:
+                    _c2 = s_r[_mh:_h_r - _mh, _mw:_w_r - _mw]
+                    _d2 = lf.detect_lines_v2(_c2.astype(np.float32), (0, 0, _c2.shape[1], _c2.shape[0]))
+                    if _d2.get("ok"):
+                        for _k2 in ("a", "b"):
+                            for _Ln in _d2[_k2]:
+                                _ar = math.radians(float(_Ln.get("ang") or 0.0))
+                                _Ln["rho"] = float(_Ln.get("rho") or 0.0) - _mw * math.sin(_ar) + _mh * math.cos(_ar)
+                                _Ln["p0"] = [_Ln["p0"][0] + _mw, _Ln["p0"][1] + _mh]
+                                _Ln["p1"] = [_Ln["p1"][0] + _mw, _Ln["p1"][1] + _mh]
+                        d = _d2
+            _dcache[_ck] = d
+            return d
+
+        _cells_all, _bands_all, _rois_out, _fails = [], [], [], []
+        _lines_roi, _dets, _klist, _kestl, _anglist, _pxl, _pyl = [], [], [], [], [], [], []
+        _cols_l, _rows_l, _nx_l, _ny_l = [], [], [], []
+        _tot_area = _tot_kept = _tot_sub = _pcteq_num = _pcteq_den = 0.0
+        _coatf_num = _coatf_den = 0.0
+        _exp_sum = _drop_sum = _trunc_sum = _weak_sum = 0
+        _any_flip = _ka_any = False
+        _box0 = None
+        for ri, m in enumerate(masks):
+            _ys_r, _xs_r = np.where(m)
+            if _xs_r.size == 0:
+                _fails.append({"i": ri, "warn": "grid.empty",
+                               "reason": L("R%d 选区是空的" % (ri + 1), "R%d region is empty" % (ri + 1))})
+                continue
+            rx0, rx1 = int(_xs_r.min()), int(_xs_r.max()) + 1
+            ry0, ry1 = int(_ys_r.min()), int(_ys_r.max()) + 1
+            det_r = _det_frame(rx0, ry0, rx1, ry1)
+            if not det_r.get("ok"):
+                _fails.append({"i": ri, "warn": "grid.nolines",
+                               "reason": L("R%d 没认出成对的两族刀缝（%s）" % (ri + 1, det_r.get("why", "")),
+                                           "R%d: could not trace two families of cuts (%s)"
+                                           % (ri + 1, det_r.get("why", "")))})
+                continue
+            # 线从子图坐标平移到 view 坐标（+rx0, +ry0），rho 按新端点重算
+            def _mv_r(lst, _ox=rx0, _oy=ry0):
+                _o = []
+                for _Ln in lst or []:
+                    _a = float(_Ln.get("ang", 0.0))
+                    _p0 = _Ln.get("p0") or [0, 0]
+                    _p1 = _Ln.get("p1") or [0, 0]
+                    _q0 = [float(_p0[0]) + _ox, float(_p0[1]) + _oy]
+                    _q1 = [float(_p1[0]) + _ox, float(_p1[1]) + _oy]
+                    _o.append({"ang": _a,
+                               "rho": -_q0[0] * math.sin(math.radians(_a)) + _q0[1] * math.cos(math.radians(_a)),
+                               "p0": _q0, "p1": _q1})
+                return _o
+            lines_r = {"a": _mv_r(det_r.get("a")), "b": _mv_r(det_r.get("b"))}
+            try:
+                _kest_r = float(det_r.get("w_x") or det_r.get("w_est") or 0.0)
+            except Exception:
+                _kest_r = 0.0
+            _ka_r = bool(_want_auto and _kest_r > 1.0)
+            k_r = float(_kest_r) if _ka_r else _k_fallback
+            # 只喂这个框自己的 mask：格子必须 ≥90% 落在本框里才算（跨框空档里的不算数）
+            out_r = _line_model(view, labels, roles, m, lines_r, k_r,
+                                allow_flip=bool(req.roles_auto), roi_masks=None)
+            _dets.append({"roi": ri, "w_est": det_r.get("w_est"),
+                          "polarity": det_r.get("polarity"), "why": det_r.get("why")})
+            if not out_r.get("ok") or not (out_r.get("cells") or []):
+                _rr = out_r.get("reason")
+                _fails.append({"i": ri, "warn": out_r.get("warn") or "grid.nocells",
+                               "reason": (L("R%d：%s" % (ri + 1, _rr), "R%d: %s" % (ri + 1, _rr)) if _rr else
+                                          L("R%d 没围成完整的百格格子" % (ri + 1),
+                                            "R%d: no complete grid cells" % (ri + 1)))})
+                continue
+            cells_r = out_r["cells"]
+            for _c in cells_r:
+                _c["roi"] = ri
+            _cells_all.extend(cells_r)
+            for _b in (out_r.get("bands") or []):
+                _b = dict(_b, roi=ri)
+                _bands_all.append(_b)
+            _lines_roi.append({"i": ri, "a": [_wire_line(view, _Ln) for _Ln in lines_r["a"]],
+                               "b": [_wire_line(view, _Ln) for _Ln in lines_r["b"]]})
+            _tot_r = out_r.get("total") or {}
+            _area_r = float(_tot_r.get("area") or 0.0)
+            _kept_r = float(_tot_r.get("kept") or 0.0)
+            _pct_r = _tot_r.get("pct")
+            _rois_out.append({"i": ri, "cells": len(cells_r), "pct": _pct_r,
+                              "grade": out_r.get("grade"), "area": _area_r, "kept": _kept_r})
+            _tot_area += _area_r
+            _tot_kept += _kept_r
+            if _pct_r is not None:
+                # 与 _line_model 内部同一公式：tot_sub = pct/100 * area（kept + rem_sub ≠ area，
+                # 所以绝不能拿 1 - kept/area 反推总 pct）
+                _tot_sub += 0.01 * float(_pct_r) * _area_r
+            _pe = _tot_r.get("pct_eq")
+            if _pe is not None and _area_r > 0:
+                _pcteq_num += float(_pe) * _area_r
+                _pcteq_den += _area_r
+            _klist.append(float(out_r.get("k") or 0.0))
+            if _kest_r > 0:
+                _kestl.append(float(view.len_out(_kest_r)))
+            _ka_any = _ka_any or _ka_r
+            _anglist.append(float(out_r.get("angle") or 0.0))
+            _pxl.append(float(out_r.get("pitch_x") or 0.0))
+            _pyl.append(float(out_r.get("pitch_y") or 0.0))
+            _cols_l.append(int(out_r.get("cols") or 0))
+            _rows_l.append(int(out_r.get("rows") or 0))
+            _nx_l.append(len(lines_r["a"]))
+            _ny_l.append(len(lines_r["b"]))
+            _exp_sum += int(out_r.get("cells_expect") or 0)
+            _drop_sum += int(out_r.get("cells_dropped") or 0)
+            _trunc_sum += int(out_r.get("cells_trunc") or 0)
+            _weak_sum += int((out_r.get("weak_lines") or {}).get("cells") or 0)
+            _any_flip = _any_flip or bool(out_r.get("roles_flipped"))
+            _cf = out_r.get("cell_coat_frac")
+            if _cf is not None and _area_r > 0:
+                _coatf_num += float(_cf) * _area_r
+                _coatf_den += _area_r
+            if _box0 is None:
+                _box0 = out_r.get("box")
+
+        if not _rois_out:
+            _why = "；".join([f["reason"] for f in _fails if f.get("reason")]) \
+                or L("每个选区都没认出完整的百格", "No complete cross-cut grid in any region")
+            return {"ok": False, "warn": "grid.nolines", "reason": _why, "rois": _fails}
+
+        _ncell_all = len(_cells_all)
+        _has_pct = any(r["pct"] is not None for r in _rois_out)
+        _total_pct = (100.0 * _tot_sub / max(_tot_area, 1e-6)) if _has_pct else None
+        _pct_eq = (_pcteq_num / _pcteq_den) if _pcteq_den > 0 else None
+        _k_mean = (sum(_klist) / len(_klist)) if _klist else float(view.len_out(_k_fallback))
+        _kest_mean = (sum(_kestl) / len(_kestl)) if _kestl else None
+        _ang = (sum(_anglist) / len(_anglist)) if _anglist else 0.0
+        _pitch_x = (sum(_pxl) / len(_pxl)) if _pxl else 0.0
+        _pitch_y = (sum(_pyl) / len(_pyl)) if _pyl else 0.0
+        _warn = ""
+        if _fails:
+            _warn = "；".join([f["reason"] for f in _fails if f.get("reason")])
+        out = {"ok": True, "warn": _warn, "model": True, "lines": True, "multi_roi": True,
+               "box": _box0,
+               # 列/行在界面上只是「这套格网长什么样」的提示，多框取各框最大值
+               # （格子数用 cells.length 才是准的；R 标签/结果卡本就按 rois 分行显示）
+               "cols": max(_cols_l or [0]), "rows": max(_rows_l or [0]),
+               "angle": round(_ang, 1),
+               "k": round(_k_mean, 1),
+               "pitch_x": round(_pitch_x, 1), "pitch_y": round(_pitch_y, 1),
+               # 多选区不能把两框的线合并成一套 lines_a/lines_b：前端会把它当单套线存进
+               # S.gmLines，下次改刀宽带线回算时两框的线就混在一起了。留 None → 前端继续
+               # auto_lines=True，靠 _DET_CACHE（key 带框）秒回且仍是逐框独立认线。
+               "lines_a": None, "lines_b": None,
+               "lines_by_roi": _lines_roi,          # 仅供排障/其它客户端使用
+               "bands": _bands_all,
+               "cells": _cells_all,
+               # 按选区号排序：失败框排在后面时 R 标签/结果卡的行序会乱
+               "rois": sorted(_rois_out + [dict(f, cells=0, pct=None, grade=None,
+                                               area=0.0, kept=0.0) for f in _fails],
+                              key=lambda _r: _r["i"]),
+               "k_used": round(float(_k_mean), 2),
+               "k_auto": bool(_ka_any),
+               "k_est": (round(_kest_mean, 1) if _kest_mean else None),
+               "cells_expect": _exp_sum,
+               "cells_dropped": _drop_sum,
+               "cells_trunc": _trunc_sum,
+               "weak_lines": {"a": [], "b": [], "cells": _weak_sum},
+               "line_dx": [], "line_dy": [],
+               "trace": {"ok_x": True, "ok_y": True,
+                         "n_x": max(_nx_l or [0]), "n_y": max(_ny_l or [0]),
+                         "used_x": True, "used_y": True, "per_line": True, "multi_roi": True},
+               "roles_flipped": _any_flip,
+               "cell_coat_frac": (round(_coatf_num / _coatf_den, 4) if _coatf_den > 0 else None),
+               "need_samples": (not _has_pct),
+               "det": _dets,
+               "total": {"pct": _total_pct, "pct_all": _total_pct,
+                         "pct_eq": (round(_pct_eq, 2) if _pct_eq is not None else None),
+                         "area": round(_tot_area, 1),
+                         "kept": round(_tot_kept, 1),
+                         "cell_area": round(_tot_area / max(1, _ncell_all), 1),
+                         "equiv": None},
+               "grade": (cc.astm_class(_total_pct) if _has_pct else None),
+               "units": L("像素", "px")}
+        if _kest_mean:
+            out["trace"]["w_x"] = round(_kest_mean, 1)
+            out["trace"]["w_y"] = round(_kest_mean, 1)
+        if req.overlay:
+            try:
+                side = _res_to_side(req.res, sess.full_img())
+                out["overlay_url"] = _build_overlay(
+                    sess, work, samples, req.tol, req.purity, side,
+                    masks if rois_v else None, _msig(rois_v),
+                    view=view if view.native else None,
+                    full_size=(int(round(sess.size[0] * view.s6)), int(round(sess.size[1] * view.s6))),
+                    line_px=req.line_px, mode=getattr(req, "mode", "width"))
+            except Exception:
+                out["overlay_url"] = None
+        return out
+
     # ── 逐线模式（v2.52）：不要行列数，线由检测/人给，每根线自己的角度和位置 ──────
     _kest = 0.0                       # 认线顺手量到的缝宽（view px），0 = 没量到
     if req.auto_lines or req.lines:
@@ -5059,7 +5318,10 @@ def api_grid(req: GridReq):
                           "levels": _levels_tried,
                           "w_est": det.get("w_est"),
                           "polarity": det.get("polarity")}
-            if det.get("w_est"):
+            # _line_model 认不出格子时早退（返回 {ok:False, warn, reason}，没有 trace）：
+            # 这时只能把错误原样带回前端，绝不能往 out["trace"] 上写，否则 KeyError → HTTP 500
+            # （实测多选区/斜拍框走不到格子时整页报「服务器错误」）。
+            if det.get("w_est") and out.get("ok") and isinstance(out.get("trace"), dict):
                 out["trace"]["w_x"] = round(float(view.len_out(det.get("w_x") or det["w_est"])), 1)
                 out["trace"]["w_y"] = round(float(view.len_out(det.get("w_y") or det["w_est"])), 1)
         # 面板提示：框边离最近的刀缝多远（不管这一轮是认线还是带线回算，都要给）
