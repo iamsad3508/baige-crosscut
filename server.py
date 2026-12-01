@@ -65,7 +65,7 @@ MAX_ROI_PIXELS = 8_000_000
 
 # 算法版本：每次改动会影响判级数值的代码（吸色、容差、刀缝、判级阈值）就 +1。
 # 记录里存的是当时的版本，重开时能看出"数字为什么和存档不一样"。
-APP_VERSION = "3.0.33"      # 软件版本（发版时改；页面 <meta name="page-ver"> 与之不符就会提示刷新）
+APP_VERSION = "3.0.35"      # 软件版本（发版时改；页面 <meta name="page-ver"> 与之不符就会提示刷新）
 ALGO_VERSION = "2.17"      # 算法版本（改判级数值就 +1）
 
 app = FastAPI(title="百格分析", docs_url=None, redoc_url=None, openapi_url=None)
@@ -4064,6 +4064,47 @@ def _line_model(view, labels, roles, union, lines, k, allow_flip=False, roi_mask
         med_full = float(np.median([r[7] for r in raw_records]))
         raw_records = [r for r in raw_records if r[7] >= 0.45 * med_full]
 
+    # 剔除「只靠个别格子撑着的线」：隔壁那组百格的横线/竖线延伸进本选区时，会在本选区
+    # 边缘凭空多出一行（只有几格），可那条线在本选区里其实没有刀缝。判据：某条线两侧
+    # 格子数的较大者，不到该族最大值的 50% → 弱线，依赖它的格子一并剔除。
+    _weak_pruned = 0
+    _weak_i, _weak_j = set(), set()
+    if raw_records:
+        _by_roi = {}
+        for _r in raw_records:
+            _by_roi.setdefault(_r[8], []).append(_r)
+
+        def _sup(_d, _k):
+            return max(_d.get(_k, 0), _d.get(_k - 1, 0))
+
+        _keep = []
+        for _rk, _recs in _by_roi.items():
+            _sx, _sy = {}, {}
+            for _r in _recs:
+                _sx[_r[0]["i"]] = _sx.get(_r[0]["i"], 0) + 1
+                _sy[_r[0]["j"]] = _sy.get(_r[0]["j"], 0) + 1
+            _cx = set(_sx) | {_k + 1 for _k in _sx}
+            _cy = set(_sy) | {_k + 1 for _k in _sy}
+            _mx = max([_sup(_sx, _k) for _k in _cx] or [0])
+            _my = max([_sup(_sy, _k) for _k in _cy] or [0])
+            _wx = {_k for _k in _cx if _mx and _sup(_sx, _k) < 0.5 * _mx}
+            _wy = {_k for _k in _cy if _my and _sup(_sy, _k) < 0.5 * _my}
+            if not _wx and not _wy:
+                _keep.extend(_recs)
+                continue
+            _sub = [_r for _r in _recs
+                    if not (_r[0]["i"] in _wx or (_r[0]["i"] + 1) in _wx
+                            or _r[0]["j"] in _wy or (_r[0]["j"] + 1) in _wy)]
+            # 保险：一刀切掉四成以上说明这不是弱线、而是正常的裁边，放弃这次剔除
+            if len(_sub) < 0.6 * len(_recs):
+                _keep.extend(_recs)
+                continue
+            _weak_pruned += len(_recs) - len(_sub)
+            _weak_i |= _wx
+            _weak_j |= _wy
+            _keep.extend(_sub)
+        raw_records = _keep
+
     tot_a = 0.0        # 扣刀缝后完整百格有效总面积（漆膜 + 原始露底 - 刀缝带内的露底）
     tot_sub_kept = 0.0 # 扣除刀缝带内的露底后，剩余的格内露底（含刀口崩边）
     tot_k = 0.0        # 未脱落漆膜像素（扣刀带后）
@@ -4348,6 +4389,7 @@ def _grid_model(view, labels, roles, union, bbox, req):
             "shift_dx": shift_dx, "shift_dy": shift_dy,
             "trace": G.get("trace"),
             "roles_flipped": roles_flipped,
+            "weak_lines": {"a": sorted(_weak_i), "b": sorted(_weak_j), "cells": _weak_pruned},
             "cell_coat_frac": (round(cell_coat / max(cell_coat + cell_sub, 1.0), 3) if has_cls else None),
             "need_samples": (not has_cls),
             "total": {"pct": (100.0 * (1.0 - tot_k / max(tot_a, 1.0)) if has_cls else None),
