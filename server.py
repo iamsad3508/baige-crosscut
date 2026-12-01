@@ -65,7 +65,7 @@ MAX_ROI_PIXELS = 8_000_000
 
 # 算法版本：每次改动会影响判级数值的代码（吸色、容差、刀缝、判级阈值）就 +1。
 # 记录里存的是当时的版本，重开时能看出"数字为什么和存档不一样"。
-APP_VERSION = "3.0.49"      # 软件版本（发版时改；页面 <meta name="page-ver"> 与之不符就会提示刷新）
+APP_VERSION = "3.0.50"      # 软件版本（发版时改；页面 <meta name="page-ver"> 与之不符就会提示刷新）
 ALGO_VERSION = "2.17"      # 算法版本（改判级数值就 +1）
 
 app = FastAPI(title="百格分析", docs_url=None, redoc_url=None, openapi_url=None)
@@ -5031,6 +5031,12 @@ def api_grid(req: GridReq):
                                 _Ln["p0"] = [_Ln["p0"][0] + _mw, _Ln["p0"][1] + _mh]
                                 _Ln["p1"] = [_Ln["p1"][0] + _mw, _Ln["p1"][1] + _mh]
                         d = _d2
+            if d.get("ok") and not d.get("w_raw") and os.environ.get("BAIGE_WRAW", "1") != "0":
+                try:
+                    d["w_raw"] = float(lf.width_raw(s_r.astype(np.float32),
+                                                    [d["a"], d["b"]], level=0.50))
+                except Exception:
+                    d["w_raw"] = 0.0
             _dcache[_ck] = d
             return d
 
@@ -5072,7 +5078,9 @@ def api_grid(req: GridReq):
                 return _o
             lines_r = {"a": _mv_r(det_r.get("a")), "b": _mv_r(det_r.get("b"))}
             try:
-                _kest_r = float(det_r.get("w_x") or det_r.get("w_est") or 0.0)
+                _kest_r = float(det_r.get("w_raw") or det_r.get("w_x") or det_r.get("w_est") or 0.0)
+                if _kest_r < 0.8:
+                    _kest_r = 0.0
             except Exception:
                 _kest_r = 0.0
             _ka_r = bool(_want_auto and _kest_r > 1.0)
@@ -5250,9 +5258,20 @@ def api_grid(req: GridReq):
                                     "Could not trace two families of cuts (%s) — frame tightly "
                                     "or use a grid template and adjust" % det.get("why", ""))}
             lines = {"a": det["a"], "b": det["b"]}
+            # 缝宽：在**视图分辨率的裸灰度**上量（不用残差、不降采样）。
+            # det 的 w_x/w_est 是降采样+残差口径，缝 3–6 px 时会胖一倍（见 linefit.width_raw 注释）。
+            _wraw_on = os.environ.get("BAIGE_WRAW", "1") != "0"
+            if _wraw_on and not det.get("w_raw"):
+                try:
+                    det["w_raw"] = float(lf.width_raw(sub.astype(np.float32),
+                                                      [det["a"], det["b"]], level=0.50))
+                except Exception:
+                    det["w_raw"] = 0.0
             try:
-                _kest = float(det.get("w_x") or det.get("w_est") or 0.0)
+                _kest = float(det.get("w_raw") or det.get("w_x") or det.get("w_est") or 0.0)
             except Exception:
+                _kest = 0.0
+            if _kest < 0.8:                      # 量不出就别用脏值
                 _kest = 0.0
         elif lines:
             # 带线回算（第二次请求）：认线缓存里仍有实测缝宽 → 照样报出来，

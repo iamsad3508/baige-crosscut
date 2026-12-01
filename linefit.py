@@ -916,8 +916,95 @@ def detect_lines4(gray, box, max_lines=26):
             "polarity": ("bright" if top[2] > 0 else "dark"), "why": ""}
 
 
-# 量缝宽用的相对电平：0.50 = 半高宽（含刀缝两侧的渐变），0.70 = 只量缝芯
-W_LEVEL = float(os.environ.get('BAIGE_W_LEVEL', '0.70'))
+# 认线内部（_peaks_v2）量 duty 用半高宽；grid 的 k 不走这里，见 width_raw
+W_LEVEL = float(os.environ.get('BAIGE_W_LEVEL', '0.50'))
+
+
+def _bilin(g, x, y):
+    x0 = int(np.floor(x)); y0 = int(np.floor(y))
+    fx = x - x0; fy = y - y0
+    h, w = g.shape
+    if x0 < 0 or y0 < 0 or x0 + 1 >= w or y0 + 1 >= h:
+        return np.nan
+    return (g[y0, x0] * (1 - fx) * (1 - fy) + g[y0, x0 + 1] * fx * (1 - fy)
+            + g[y0 + 1, x0] * (1 - fx) * fy + g[y0 + 1, x0 + 1] * fx * fy)
+
+
+def width_raw(gray, fams, level=0.50, n_pts=15, span=0.42):
+    """标准百格的 k：在**调用方给的那张灰度图**上直接量刀缝芯宽。
+
+    认线给出每根缝的中心与角度；沿缝取 n_pts 个点，垂直缝方向拉一条剖面，
+    用这条剖面自己的 p15/p98 当对比度基准，量「衰减到 level×对比度」处的连续宽度。
+
+    为什么不复用 _family_strips 的 med_w：那是**降采样 + 去背景残差**剖面上的半高宽，
+    残差把缝两侧的渐变放大成胖峰，1 检测像素≈2 原图像素，缝窄到 3–6 px 时
+    两种误差叠一起（实测 4.jpg：残差口径 10.4 px，裸剖面口径 5.0 px；用户目测 5 px）。
+    """
+    g = np.asarray(gray, np.float32)
+    if g.ndim != 2:
+        print("width_raw: expected 2-D gray")
+    per_fam, all_w = [], []
+    budget = 2400                      # 硬上限：一张图最多采这么多条剖面，防止病态输入把服务拖住
+    for fam in fams:
+        if not fam or len(fam) < 2:
+            continue
+        pos = []
+        for L in fam:
+            a = math.radians(float(L.get("ang") or 0.0))
+            pos.append(-(L["p0"][0] + L["p1"][0]) * 0.5 * math.sin(a)
+                       + (L["p0"][1] + L["p1"][1]) * 0.5 * math.cos(a))
+        pos.sort()
+        gp = [b - a for a, b in zip(pos, pos[1:]) if b - a > 1e-6]
+        pitch = float(np.median(gp)) if gp else 0.0
+        if pitch <= 3:
+            continue
+        reach = int(max(4, min(0.45 * pitch, 40)))
+        ws = []
+        for L in fam:
+            a = math.radians(float(L.get("ang") or 0.0))
+            ux, uy = math.cos(a), math.sin(a)
+            nx, ny = -math.sin(a), math.cos(a)
+            x0, y0 = L["p0"]; x1, y1 = L["p1"]
+            cx, cy = (x0 + x1) * 0.5, (y0 + y1) * 0.5
+            ln = math.hypot(x1 - x0, y1 - y0)
+            if ln < 12:
+                continue
+            for i in range(n_pts):
+                if budget <= 0:
+                    break
+                budget -= 1
+                t = (i / max(1, n_pts - 1) - 0.5) * 2 * span * ln
+                px, py = cx + ux * t, cy + uy * t
+                prof = np.array([_bilin(g, px + nx * d, py + ny * d) for d in range(-reach, reach + 1)],
+                                np.float32)
+                if np.isnan(prof).any():
+                    continue
+                lo, hi = float(np.percentile(prof, 15)), float(np.percentile(prof, 98))
+                if hi - lo < 3:
+                    continue
+                dark = prof[reach] < (lo + hi) * 0.5
+                base, tgt = (hi, lo) if dark else (lo, hi)
+                thr = base + (tgt - base) * level
+                l = r = reach
+                if dark:
+                    while l > 0 and prof[l - 1] < thr:
+                        l -= 1
+                    while r < len(prof) - 1 and prof[r + 1] < thr:
+                        r += 1
+                else:
+                    while l > 0 and prof[l - 1] > thr:
+                        l -= 1
+                    while r < len(prof) - 1 and prof[r + 1] > thr:
+                        r += 1
+                wd = float(r - l - 1)
+                if 0 < wd < reach:            # 顶到边界=没量准
+                    ws.append(wd)
+        if ws:
+            per_fam.append(float(np.median(ws)))
+            all_w.extend(ws)
+    if not all_w:
+        return 0.0
+    return float(np.median(all_w))
 
 
 def _merge_doublets(p, cand, dip=0.55):
