@@ -340,18 +340,31 @@ function gmPath(q) {
   ctx.closePath();
 }
 
-/* 有效格子（服务端真正计进结果的那些）拼成的路径，屏幕坐标；没有格子/格网过期 → null */
-function gmCellPath() {
+/* 有效格子（服务端真正计进结果的那些）拼成的路径，屏幕坐标；没有格子/格网过期 → null。
+   opt.pad：每个格子从重心往外扩多少 wire px（画刀带时用 k/2，让带子的两半边都落在里面）；
+   opt.roi：只取某一个选区的格子（多选区各裁各的）。 */
+function gmCellPath(opt) {
   const g = S.gm;
   if (!g || !Array.isArray(g.cells) || !g.cells.length) return null;
   if (S.gmGridSig && gmRoiSig() !== S.gmGridSig) return null;
+  const pad = (opt && opt.pad) || 0;
+  const only = (opt && opt.roi != null) ? opt.roi : null;
   const p = new Path2D();
   let n = 0;
   for (const c of g.cells) {
+    if (only != null && c.roi !== only) continue;
     const q = c.quad || [];
     if (q.length < 3) continue;
+    let qx = 0, qy = 0;
+    for (const pt of q) { qx += pt[0]; qy += pt[1]; }
+    qx /= q.length; qy /= q.length;
     for (let i = 0; i < q.length; i++) {
-      const s = toScreen(q[i][0], q[i][1]);
+      let x = q[i][0], y = q[i][1];
+      if (pad > 0) {
+        const vx = x - qx, vy = y - qy, L = Math.hypot(vx, vy) || 1;
+        x += vx / L * pad; y += vy / L * pad;
+      }
+      const s = toScreen(x, y);
       if (i) p.lineTo(s.x, s.y); else p.moveTo(s.x, s.y);
     }
     p.closePath(); n++;
@@ -419,17 +432,23 @@ function roiUnionPath() {
   return p;
 }
 
-/* 刀带的裁剪组：多选区 → **每个选区一组**（只用属于它的格子算凸包，没有格子就用它的框）。
-   单选区/格网过期 → 返回空数组，调用方退回「全体格子凸包」。
-   以前多选区用全体格子的凸包，两个框被连成一片，刀带就横穿两框之间的空档。 */
+/* 刀带的裁剪组：**按选区、按格子**各裁各的。
+   多选区 → 每个选区一组，只用属于它的「有效格子」并集（外扩 k/2），框与框之间、以及
+   格子里没有闭合格子的空档都不铺刀带；
+   单选区 → 全体有效格子的并集；格网过期/没有格子 → 返回空数组，调用方退回选区多边形。
+   这样那些「叉出来、又跟谁都不闭合」的多余刀缝带就不会被画出来。 */
 function gmClipGroups() {
   const g = S.gm;
-  if (!g || S.rois.length < 2) return [];
+  if (!g) return [];
   if (S.gmGridSig && gmRoiSig() !== S.gmGridSig) return [];
-  const cells = Array.isArray(g.cells) ? g.cells : [];
+  const pad = Math.max(0, (+g.k || 0) / 2);
+  if (S.rois.length < 2) {
+    const one = gmCellPath({ pad });
+    return one ? [one] : [];
+  }
   const out = [];
   for (let i = 0; i < S.rois.length; i++) {
-    let p = hullPathOfQuads(cells.filter(c => c.roi === i).map(c => c.quad), g.k);
+    let p = gmCellPath({ roi: i, pad });
     if (!p) {
       const cps = cornersOf(S.rois[i]).map(q => toScreen(q.x, q.y));
       p = new Path2D();
