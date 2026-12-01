@@ -221,9 +221,13 @@ function draw() {
   ctx.imageSmoothingEnabled = s < 2;
   ctx.drawImage(S.img, S.panX, S.panY, dw, dh);
   if (S.showOverlay && S.overlayImg) {
+    // 标准百格：露底（红）/ 完好（绿）只上在「有效格子」里；框内边距、格网外的空地不再染色
+    const _cp = (S.exmode === 'grid') ? gmCellPath() : null;
+    ctx.save();
+    if (_cp) ctx.clip(_cp);
     ctx.globalAlpha = 0.96;
     ctx.drawImage(S.overlayImg, S.panX, S.panY, dw, dh);
-    ctx.globalAlpha = 1;
+    ctx.restore();
   }
 
   drawAnnotations();
@@ -336,6 +340,66 @@ function gmPath(q) {
   ctx.closePath();
 }
 
+/* 有效格子（服务端真正计进结果的那些）拼成的路径，屏幕坐标；没有格子/格网过期 → null */
+function gmCellPath() {
+  const g = S.gm;
+  if (!g || !Array.isArray(g.cells) || !g.cells.length) return null;
+  if (S.gmGridSig && gmRoiSig() !== S.gmGridSig) return null;
+  const p = new Path2D();
+  let n = 0;
+  for (const c of g.cells) {
+    const q = c.quad || [];
+    if (q.length < 3) continue;
+    for (let i = 0; i < q.length; i++) {
+      const s = toScreen(q[i][0], q[i][1]);
+      if (i) p.lineTo(s.x, s.y); else p.moveTo(s.x, s.y);
+    }
+    p.closePath(); n++;
+  }
+  return n ? p : null;
+}
+
+/* 有效格子的凸包 = 这片格网的边界（含刀缝带）。用它裁刀带，框内边距
+   （最外一条线以外的空地）就不再被橙色铺满。往外扩 k/2，让最外一圈带的半边也在里面。 */
+function gmHullPath() {
+  const g = S.gm;
+  if (!g || !Array.isArray(g.cells) || !g.cells.length) return null;
+  if (S.gmGridSig && gmRoiSig() !== S.gmGridSig) return null;
+  const seen = Object.create(null), pts = [];
+  for (const c of g.cells) for (const p of (c.quad || [])) {
+    const key = Math.round(p[0] * 2) + ',' + Math.round(p[1] * 2);
+    if (seen[key]) continue;
+    seen[key] = 1; pts.push([p[0], p[1]]);
+  }
+  if (pts.length < 3) return null;
+  pts.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const lower = [], upper = [];
+  for (const p of pts) {
+    while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], p) <= 0) lower.pop();
+    lower.push(p);
+  }
+  for (let i = pts.length - 1; i >= 0; i--) {
+    const p = pts[i];
+    while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], p) <= 0) upper.pop();
+    upper.push(p);
+  }
+  const hull = lower.slice(0, -1).concat(upper.slice(0, -1));
+  if (hull.length < 3) return null;
+  let cx = 0, cy = 0;
+  for (const p of hull) { cx += p[0]; cy += p[1]; }
+  cx /= hull.length; cy /= hull.length;
+  const half = Math.max(0, (+g.k || 0) / 2);          // 刀带宽的一半（wire px）
+  const path = new Path2D();
+  hull.forEach((p, i) => {
+    const vx = p[0] - cx, vy = p[1] - cy, L = Math.hypot(vx, vy) || 1;
+    const s = toScreen(p[0] + vx / L * half, p[1] + vy / L * half);
+    if (i) path.lineTo(s.x, s.y); else path.moveTo(s.x, s.y);
+  });
+  path.closePath();
+  return path;
+}
+
 function drawModelGrid() {
   const g = S.gm;
   // 注意：没有格子（比如还没吸色、或格子全落在刀带里）也必须继续画刀带和框，
@@ -350,7 +414,11 @@ function drawModelGrid() {
   const sh = q => (gx || gy) ? q.map(p => [p[0] + gx, p[1] + gy]) : q;
   // 刀带和格子只画在选区里面：多选区不能按「所有框的 min/max xy」铺满（会盖住两框之间的
   // 空档、以及框外的区域），带角度的框也要按它自己的斜边裁。多个子路径一起 clip = 并集。
-  if (S.rois.length) {
+  // 有有效格子时进一步收窄到「格子凸包」：框内边距（最外一条线以外的空地）不再铺橙色。
+  const _hp = gmHullPath();
+  if (_hp) {
+    ctx.clip(_hp);
+  } else if (S.rois.length) {
     ctx.beginPath();
     for (const r of S.rois) {
       const cps = cornersOf(r).map(p => toScreen(p.x, p.y));
