@@ -3,13 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="page-ver" content="3.0.39">
+<meta name="page-ver" content="3.0.40">
 <title>百格分析 — ASTM D3359 / ISO 2409</title>
-<link rel="stylesheet" href="style.css?v=370">
+<link rel="stylesheet" href="style.css?v=371">
 </head>
 <body>
 <div class="topbar">
-  <div class="brand"><span data-i18n="brand.name">百格分析</span><small id="verTag" data-i18n-tip="ver.tip" title="页面版本：跟服务端不一致说明浏览器用了缓存" style="margin-left:6px;opacity:.7">v3.0.39</small></div>
+  <div class="brand"><span data-i18n="brand.name">百格分析</span><small id="verTag" data-i18n-tip="ver.tip" title="页面版本：跟服务端不一致说明浏览器用了缓存" style="margin-left:6px;opacity:.7">v3.0.40</small></div>
   <button id="verNew" class="ghost" hidden style="border-color:#d29922;color:#d29922"></button>
   <button id="btnOpen" data-i18n="btn.open">打开图片</button>
   <input id="fileInput" type="file" accept="image/*,.dng,.DNG,.raw,.cr2,.nef,.arw" hidden>
@@ -87,12 +87,6 @@
 
     <!-- ============ 简单模式：一页三段（框选 / 吸色 / 量尺） ============ -->
     <div id="panesWrap">
-    <div class="uiops" id="uiOps">
-      <span class="lab2" data-i18n="ui.ops">当前操作</span>
-      <button type="button" data-ops="roi" class="on" data-i18n="tab.roi">框选</button>
-      <button type="button" data-ops="pick" data-i18n="tab.pick">吸色</button>
-      <button type="button" data-ops="ruler" data-i18n="tab.ruler">量尺</button>
-    </div>
 
     <!-- ============ 框选 ============ -->
     <div class="pane on" id="pane-roi">
@@ -102,11 +96,8 @@
         <ol class="glist">
           <li data-i18n="ui.guide.1">左上「打开图片」选一张划格照片</li>
           <li data-i18n="ui.guide.2">在图上拖出划格区，松手就自动出结果</li>
-          <li data-i18n="ui.guide.3">颜色点错了：切「吸色」，点一下漆膜、点一下基材</li>
         </ol>
       </div>
-      <div class="muted basicOnly" id="basicRoiHint" style="margin:-2px 0 8px;line-height:1.6" data-i18n="ui.roi.hint">在图上拖出划格区；右键删框；图上 R1 标签带脱落率与等级</div>
-      <div class="muted basicOnly" id="basicAuto" style="margin:-2px 0 8px;line-height:1.65"></div>
       <div class="sect adv">
         <div class="row tight" style="justify-content:space-between">
           <h4 style="margin:0" data-i18n="roi.h">选区</h4>
@@ -130,7 +121,7 @@
         </div>
       </div>
 
-      <details class="sect" style="margin-top:4px">
+      <details class="sect adv">
         <summary class="muted" style="cursor:pointer;font-size:11.5px" data-i18n="roi.keys.h">快捷键与操作说明</summary>
         <div class="tips" style="margin-top:6px" data-i18n="roi.keys.tips">方向键微移 1px，Shift+方向键 10px；Delete 删除选中框；Ctrl+0 适应窗口；Ctrl+1 切 1:1；滚轮缩放；中键拖平移。</div>
       </details>
@@ -142,6 +133,9 @@
         <div class="row tight" style="justify-content:space-between">
           <h4 style="margin:0" data-i18n="pick.h">颜色样本</h4>
           <span class="muted" style="font-size:11px;flex:1 1 auto;text-align:right" data-i18n="pick.side">点色块可选中，再改它的类型</span>
+          <label class="switch basicOnly" style="flex:0 0 auto;margin-left:6px" data-i18n-tip="pick.canvas.tip" title="勾上后，在图上点一下取一个颜色；吸到两个颜色就自动关掉">
+            <input type="checkbox" id="chkPick"> <span data-i18n="pick.canvas">图上点色</span>
+          </label>
         </div>
         <div class="samples" id="sampleList"><div class="empty" data-i18n="pick.empty">还没有样本：图上点一下完好漆膜，再点一下露底基材</div></div>
         <div class="row tight" style="margin-top:6px">
@@ -221,14 +215,8 @@
       </div>
 
       <div class="sect">
-        <h4 style="margin:0 0 8px;font-size:13px;font-weight:700;color:var(--ink);letter-spacing:normal;text-transform:none" data-i18n="line.h">刀缝宽度 (px)</h4>
-        <div class="row">
-          <input type="range" id="rngLine" min="1" max="25" step="1" value="1">
-          <input type="number" id="numLine" min="1" max="60" step="1" value="1">
-          <span id="lineSrc" class="muted" style="flex:0 0 auto;font-size:11.5px"></span>
-        </div>
+        <h4 style="margin:0 0 8px;font-size:13px;font-weight:700;color:var(--ink);letter-spacing:normal;text-transform:none" data-i18n="line.mode.h">刀缝判法</h4>
         <div class="row tight">
-          <label class="muted" for="selExmode" style="flex:0 0 auto" data-i18n="line.mode">刀缝判法</label>
           <select id="selExmode" style="flex:1 1 auto" data-i18n-tip="mode.tip"
                   title="按块数回落：自动试不同刀缝宽度；按露底分布：按露底厚度分布；按标准百格：自动认线围格并扣掉刀缝宽度（崩边计入脱落）">
             <option value="auto_blk" data-i18n="mode.auto">按块数回落</option>
@@ -237,6 +225,12 @@
           </select>
         </div>
         <div class="muted" id="exmodeInfo" style="margin-top:4px;font-size:11px"></div>
+        <h4 style="margin:12px 0 8px;font-size:13px;font-weight:700;color:var(--ink);letter-spacing:normal;text-transform:none" data-i18n="line.h">刀缝宽度 (px)</h4>
+        <div class="row">
+          <input type="range" id="rngLine" min="1" max="25" step="1" value="1">
+          <input type="number" id="numLine" min="1" max="60" step="1" value="1">
+          <span id="lineSrc" class="muted" style="flex:0 0 auto;font-size:11.5px"></span>
+        </div>
         <div class="muted adv" id="kneeInfo" style="margin-top:4px"></div>
       <div id="gmWrap" hidden style="border-top:1px solid var(--line);padding-top:8px;margin-top:8px">
         <div class="muted" id="gmTrace" style="font-size:11px"></div>
@@ -293,8 +287,8 @@
     </div>
   </aside>
 </main>
-<script src="i18n.js?v=370"></script>
-<script src="app.js?v=370"></script>
+<script src="i18n.js?v=371"></script>
+<script src="app.js?v=371"></script>
 <!-- 后台在算什么：左下角常驻，带秒数（用户看不到这个就会以为挂掉了）。
      放在提示条上方 52px，别压 #hint（bottom:12px 高 31px）。 -->
 <style>

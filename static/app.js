@@ -2936,7 +2936,7 @@ async function pickAt(ex, ey) {
     setStatus(T(`取到 ${r.role_name} RGB(${r.rgb.join(',')}) ${r.note}`,
                 `Sampled ${r.role_name} RGB(${r.rgb.join(',')}) ${r.note}`) +
       (autoApplied ? T(`　自动容差 → ${S.tol}`, ` · auto tolerance → ${S.tol}`) : ''));
-    if (S.samples.length >= 2) analyze(); else setResult(T('再点一下另一个颜色：' +
+    if (S.samples.length >= 2) { try { stopPickIfAuto(); } catch (_) {} analyze(); } else setResult(T('再点一下另一个颜色：' +
       (S.samples[0].role === 'coat' ? '露底基材' : '完好漆膜'),
       'Now click the other one: ' + (S.samples[0].role === 'coat' ? 'exposed substrate' : 'intact coating')));
   } catch (err) { setStatus(T('吸色失败：', 'Sampling failed: ') + err.message); }
@@ -4538,7 +4538,6 @@ $$('.tabs button').forEach(b => {
     const t = b.dataset.tab;
     $$('.pane').forEach(p => p.classList.toggle('on', p.id === 'pane-' + t));
     S.mode = t === 'roi' ? 'rect' : t === 'pick' ? 'pick' : t === 'ruler' ? 'ruler' : 'blocks';
-    try { syncUiOps(); } catch (_) {}      // 简单模式那排「当前操作」跟着高亮
     setStatus(T({
       rect: '拖动框选；右键删框', pick: '点击取色（第一次漆膜，第二次基材）',
       ruler: '横跨刀缝拖一下', annot: '点「列出露底块」，然后点块排除误判',
@@ -5021,30 +5020,27 @@ function renderBasicAuto() {
     + '　·　' + T('纯度 ', 'purity ') + (Math.round(S.purity * 100) / 100).toFixed(2);
 }
 
-/* 简单模式顶部那排「当前操作」：它只是隐藏页签按钮的代理——点它等于点页签，
-   于是画布行为、状态栏提示、光标形状全部沿用原有那一套，不另写分支。 */
-function syncUiOps() {
-  if (!$('#uiOps')) return;
-  const cur = S.mode === 'pick' ? 'pick' : S.mode === 'ruler' ? 'ruler'
-            : (S.mode === 'blocks' || S.mode === 'annot') ? 'annot' : 'roi';
-  $$('#uiOps button').forEach(b => b.classList.toggle('on', b.dataset.ops === cur));
+/* 简单模式顶部那排「当前操作」已取消；吸色改由「颜色样本」标题旁的「图上点色」开关进入，
+   吸到两个颜色自动切回框选——画布默认永远是框选。 */
+function stopPickIfAuto() {
+  const c = $('#chkPick');
+  if (!c || !c.checked) return;
+  c.checked = false;
+  const tab = $$('.tabs button').find(x => x.dataset.tab === 'roi');
+  if (tab) tab.click();
+  setStatus(T('已吸到两个颜色，画布回到框选：在图上拖出划格区',
+    'Two colours sampled — back to framing: drag a region on the photo'));
 }
-$$('#uiOps button').forEach(b => {
-  b.onclick = e => {
-    e.preventDefault();
-    const t = b.dataset.ops;
-    const tab = $$('.tabs button').find(x => x.dataset.tab === t);
-    if (tab) tab.click();
-    syncUiOps();
-    const pane = $('#pane-' + t);
-    if (pane && pane.scrollIntoView) pane.scrollIntoView({ block: 'start', behavior: 'smooth' });
-    draw();
-  };
-});
 
 function applyUiMode(m) {
   const basic = m !== 'pro';
   document.body.classList.toggle('ui-basic', basic);
+  // 切档时把「图上点色」收掉：否则专业模式下画布还在取色，用户拖框会变成点色
+  if ($('#chkPick')) $('#chkPick').checked = false;
+  if (S.mode === 'pick') {
+    const tb = $$('.tabs button').find(x => x.dataset.tab === 'roi');
+    if (tb) tb.click();
+  }
   $$('#uiModeSw button').forEach(b => b.classList.toggle('on', b.dataset.uimode === (basic ? 'basic' : 'pro')));
   if (basic) {
     S.semi = true; S.detail = false; S.blocksOn = false;
@@ -5063,13 +5059,20 @@ function applyUiMode(m) {
   try { renderBlocks(); } catch (_) {}
   try { renderResult(); } catch (_) {}
   try { renderBasicAuto(); } catch (_) {}
-  try { syncUiOps(); } catch (_) {}
   try { draw(); } catch (_) {}
   try { localStorage.setItem('baige.uiMode', basic ? 'basic' : 'pro'); } catch (_) {}
 }
 $$('#uiModeSw button').forEach(b => {
   b.onclick = e => { e.preventDefault(); applyUiMode(b.dataset.uimode); };
 });
+/* 简单模式「图上点色」：勾上 = 画布进入取色；吸到两个颜色自动收回框选 */
+if ($('#chkPick')) $('#chkPick').onchange = e => {
+  const on = e.target.checked;
+  const tab = $$('.tabs button').find(x => x.dataset.tab === (on ? 'pick' : 'roi'));
+  if (tab) tab.click();
+  if (on) setStatus(T('在图上点一下：第一下漆膜、第二下基材（吸到两个自动结束）',
+    'Click a colour on the photo: coating first, substrate second (stops after two)'));
+};
 /* 简单模式的三步提示：× 关掉后记住（跟量尺/块确认的用法说明同一套做法） */
 (function bindBasicGuide() {
   const box = $('#guideBasic'), btn = $('#guideBasicX');
