@@ -365,8 +365,14 @@ function gmHullPath() {
   const g = S.gm;
   if (!g || !Array.isArray(g.cells) || !g.cells.length) return null;
   if (S.gmGridSig && gmRoiSig() !== S.gmGridSig) return null;
+  return hullPathOfQuads(g.cells.map(c => c.quad), g.k);
+}
+
+/* 一组四边形的凸包路径（屏幕坐标）；half 是往外扩的像素（刀带半宽）。
+   把「这一组格子」的凸包当裁剪区=这片格网的边界（含刀缝带），最外一条线以外的空地不铺。 */
+function hullPathOfQuads(quads, k) {
   const seen = Object.create(null), pts = [];
-  for (const c of g.cells) for (const p of (c.quad || [])) {
+  for (const q of quads) for (const p of (q || [])) {
     const key = Math.round(p[0] * 2) + ',' + Math.round(p[1] * 2);
     if (seen[key]) continue;
     seen[key] = 1; pts.push([p[0], p[1]]);
@@ -389,7 +395,7 @@ function gmHullPath() {
   let cx = 0, cy = 0;
   for (const p of hull) { cx += p[0]; cy += p[1]; }
   cx /= hull.length; cy /= hull.length;
-  const half = Math.max(0, (+g.k || 0) / 2);          // 刀带宽的一半（wire px）
+  const half = Math.max(0, (+k || 0) / 2);           // 刀带宽的一半（wire px）
   const path = new Path2D();
   hull.forEach((p, i) => {
     const vx = p[0] - cx, vy = p[1] - cy, L = Math.hypot(vx, vy) || 1;
@@ -398,6 +404,42 @@ function gmHullPath() {
   });
   path.closePath();
   return path;
+}
+
+/* 选区多边形（含旋转）的并集路径，屏幕坐标 */
+function roiUnionPath() {
+  if (!S.rois.length) return null;
+  const p = new Path2D();
+  for (const r of S.rois) {
+    const cps = cornersOf(r).map(q => toScreen(q.x, q.y));
+    p.moveTo(cps[0].x, cps[0].y);
+    for (let i = 1; i < cps.length; i++) p.lineTo(cps[i].x, cps[i].y);
+    p.closePath();
+  }
+  return p;
+}
+
+/* 刀带的裁剪组：多选区 → **每个选区一组**（只用属于它的格子算凸包，没有格子就用它的框）。
+   单选区/格网过期 → 返回空数组，调用方退回「全体格子凸包」。
+   以前多选区用全体格子的凸包，两个框被连成一片，刀带就横穿两框之间的空档。 */
+function gmClipGroups() {
+  const g = S.gm;
+  if (!g || S.rois.length < 2) return [];
+  if (S.gmGridSig && gmRoiSig() !== S.gmGridSig) return [];
+  const cells = Array.isArray(g.cells) ? g.cells : [];
+  const out = [];
+  for (let i = 0; i < S.rois.length; i++) {
+    let p = hullPathOfQuads(cells.filter(c => c.roi === i).map(c => c.quad), g.k);
+    if (!p) {
+      const cps = cornersOf(S.rois[i]).map(q => toScreen(q.x, q.y));
+      p = new Path2D();
+      p.moveTo(cps[0].x, cps[0].y);
+      for (let j = 1; j < cps.length; j++) p.lineTo(cps[j].x, cps[j].y);
+      p.closePath();
+    }
+    out.push(p);
+  }
+  return out;
 }
 
 function drawModelGrid() {
@@ -412,26 +454,18 @@ function drawModelGrid() {
   const dg = S.gmDrag || {};
   const gx = dg.kind === 'move' ? dg.gdx : 0, gy = dg.kind === 'move' ? dg.gdy : 0;
   const sh = q => (gx || gy) ? q.map(p => [p[0] + gx, p[1] + gy]) : q;
-  // 刀带和格子只画在选区里面：多选区不能按「所有框的 min/max xy」铺满（会盖住两框之间的
-  // 空档、以及框外的区域），带角度的框也要按它自己的斜边裁。多个子路径一起 clip = 并集。
-  // 有有效格子时进一步收窄到「格子凸包」：框内边距（最外一条线以外的空地）不再铺橙色。
-  const _hp = gmHullPath();
-  if (_hp) {
-    ctx.clip(_hp);
-  } else if (S.rois.length) {
-    ctx.beginPath();
-    for (const r of S.rois) {
-      const cps = cornersOf(r).map(p => toScreen(p.x, p.y));
-      ctx.moveTo(cps[0].x, cps[0].y);
-      for (let i2 = 1; i2 < cps.length; i2++) ctx.lineTo(cps[i2].x, cps[i2].y);
-      ctx.closePath();
-    }
-    ctx.clip();
+  // 裁剪组：**按选区各裁各的**。多选区时原来用「全体格子的凸包」把两个框连成一片，
+  // 刀带就会横穿两框之间的空档（用户：两个选区的刀带连在一起了）。
+  const _groups = gmClipGroups();
+  if (!_groups.length) {
+    const _hp = gmHullPath();
+    if (_hp) _groups.push(_hp);
+    else if (S.rois.length) _groups.push(roiUnionPath());
   }
   // 刀缝带：给定宽度，所见即所扣。
   // 带内**不铺露底红**：红色是「露底/脱落」标记，可刀缝里本来就该是缝；
   // 半透明橙直接盖在红上会串成橙红，一眼看不出缝在哪。所以先把所有带子合成一条路径，
-  // 铺一层中性深色压住下层红色，再上橙色（同一路径只填一次，交叉处不会叠得更黑）。
+  // 再用原图把带内的覆盖层擦掉，最后上橙色（同一路径只填一次，交叉处不会叠得更黑）。
   const _bands = (g.bands || []).map(b => {
     const dragging = dg.kind === 'line' && dg.axis === b.axis && dg.idx === b.idx;
     let q = b.quad || b;
@@ -447,24 +481,35 @@ function drawModelGrid() {
       });
       p2.closePath();
     }
-    // 刀缝带里**不许透出露底红**：把带内的覆盖层用「原图」重画一遍擦掉，
-    // 再上橙色半透明——带子仍然是半透明的（底下是原始照片，不是纯色块），
-    // 但红色不会再从缝里透出来串成橙红。
-    ctx.save();
-    ctx.clip(p2);
-    if (S.img) {
-      const _s = scale();
-      ctx.drawImage(S.img, S.panX, S.panY, S.w * _s, S.h * _s);
-    }
-    ctx.restore();
-    ctx.fillStyle = 'rgba(255,150,40,.30)';   // 保留半透明橙色
-    ctx.fill(p2);
-    for (const it of _bands) {
-      gmPath(it.q);
-      if (it.dragging) { ctx.fillStyle = 'rgba(255,190,70,.55)'; ctx.fill(); }
-      ctx.strokeStyle = it.dragging ? '#fff3c4' : 'rgba(255,205,120,.9)';
-      ctx.lineWidth = it.dragging ? 2 : 1;
-      ctx.stroke();
+    const _paintBands = () => {
+      // 带内的覆盖层用「原图」重画一遍擦掉，再上橙色半透明 ——
+      // 带子仍然是半透明的（底下是原始照片），但露底红不会从缝里透出来串成橙红。
+      ctx.save();
+      ctx.clip(p2);
+      if (S.img) {
+        const _s = scale();
+        ctx.drawImage(S.img, S.panX, S.panY, S.w * _s, S.h * _s);
+      }
+      ctx.restore();
+      ctx.fillStyle = 'rgba(255,150,40,.30)';   // 保留半透明橙色
+      ctx.fill(p2);
+      for (const it of _bands) {
+        gmPath(it.q);
+        if (it.dragging) { ctx.fillStyle = 'rgba(255,190,70,.55)'; ctx.fill(); }
+        ctx.strokeStyle = it.dragging ? '#fff3c4' : 'rgba(255,205,120,.9)';
+        ctx.lineWidth = it.dragging ? 2 : 1;
+        ctx.stroke();
+      }
+    };
+    if (_groups.length) {
+      for (const gp of _groups) {
+        ctx.save();
+        ctx.clip(gp);          // 只画在这一组（这个选区）的格网里
+        _paintBands();
+        ctx.restore();
+      }
+    } else {
+      _paintBands();
     }
   }
   ctx.strokeStyle = 'rgba(70,225,255,.65)';
@@ -1015,7 +1060,11 @@ function drawRois() {
     let t = 'R' + (i + 1);
     if (S.exmode === 'grid' && S.gm && S.gm.total && S.gm.total.pct != null && S.gm.box) {
       // 标准百格判法只认 S.gm 的最新算结果（S.rows 可能残留之前其他判法的值，决不能在 grid 下抢先显示）
-      t += '  ' + fmt(S.gm.total.pct, 2) + '%  ' + (S.gm.grade || '');
+      // 多选区时这个 R 标签要显示它自己的数（out.rois），别再一律显示合计
+      const _gr = (Array.isArray(S.gm.rois) ? S.gm.rois.find(x => x.i === i) : null);
+      const _p = (_gr && _gr.pct != null) ? _gr.pct : S.gm.total.pct;
+      const _g = (_gr && _gr.grade) || S.gm.grade || '';
+      t += '  ' + fmt(_p, 2) + '%  ' + _g;
       if (Math.abs(S.gm.angle || 0) > 0.5) t += '  ' + (S.gm.angle > 0 ? '+' : '') + Math.round(S.gm.angle) + '°';
     } else if (S.exmode !== 'grid' && S.rows && S.rows.length === S.rois.length) {
       t += '  ' + fmt(S.rows[i].pct, 1) + '%  ' + S.rows[i].astm;
