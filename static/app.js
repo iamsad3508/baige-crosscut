@@ -4538,6 +4538,7 @@ $$('.tabs button').forEach(b => {
     const t = b.dataset.tab;
     $$('.pane').forEach(p => p.classList.toggle('on', p.id === 'pane-' + t));
     S.mode = t === 'roi' ? 'rect' : t === 'pick' ? 'pick' : t === 'ruler' ? 'ruler' : 'blocks';
+    try { syncUiOps(); } catch (_) {}      // 简单模式那排「当前操作」跟着高亮
     setStatus(T({
       rect: '拖动框选；右键删框', pick: '点击取色（第一次漆膜，第二次基材）',
       ruler: '横跨刀缝拖一下', annot: '点「列出露底块」，然后点块排除误判',
@@ -5020,6 +5021,27 @@ function renderBasicAuto() {
     + '　·　' + T('纯度 ', 'purity ') + (Math.round(S.purity * 100) / 100).toFixed(2);
 }
 
+/* 简单模式顶部那排「当前操作」：它只是隐藏页签按钮的代理——点它等于点页签，
+   于是画布行为、状态栏提示、光标形状全部沿用原有那一套，不另写分支。 */
+function syncUiOps() {
+  if (!$('#uiOps')) return;
+  const cur = S.mode === 'pick' ? 'pick' : S.mode === 'ruler' ? 'ruler'
+            : (S.mode === 'blocks' || S.mode === 'annot') ? 'annot' : 'roi';
+  $$('#uiOps button').forEach(b => b.classList.toggle('on', b.dataset.ops === cur));
+}
+$$('#uiOps button').forEach(b => {
+  b.onclick = e => {
+    e.preventDefault();
+    const t = b.dataset.ops;
+    const tab = $$('.tabs button').find(x => x.dataset.tab === t);
+    if (tab) tab.click();
+    syncUiOps();
+    const pane = $('#pane-' + t);
+    if (pane && pane.scrollIntoView) pane.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    draw();
+  };
+});
+
 function applyUiMode(m) {
   const basic = m !== 'pro';
   document.body.classList.toggle('ui-basic', basic);
@@ -5041,6 +5063,7 @@ function applyUiMode(m) {
   try { renderBlocks(); } catch (_) {}
   try { renderResult(); } catch (_) {}
   try { renderBasicAuto(); } catch (_) {}
+  try { syncUiOps(); } catch (_) {}
   try { draw(); } catch (_) {}
   try { localStorage.setItem('baige.uiMode', basic ? 'basic' : 'pro'); } catch (_) {}
 }

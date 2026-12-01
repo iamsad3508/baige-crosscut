@@ -3,13 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="page-ver" content="3.0.38">
+<meta name="page-ver" content="3.0.39">
 <title>百格分析 — ASTM D3359 / ISO 2409</title>
-<link rel="stylesheet" href="style.css?v=369">
+<link rel="stylesheet" href="style.css?v=370">
 </head>
 <body>
 <div class="topbar">
-  <div class="brand"><span data-i18n="brand.name">百格分析</span><small id="verTag" data-i18n-tip="ver.tip" title="页面版本：跟服务端不一致说明浏览器用了缓存" style="margin-left:6px;opacity:.7">v3.0.38</small></div>
+  <div class="brand"><span data-i18n="brand.name">百格分析</span><small id="verTag" data-i18n-tip="ver.tip" title="页面版本：跟服务端不一致说明浏览器用了缓存" style="margin-left:6px;opacity:.7">v3.0.39</small></div>
   <button id="verNew" class="ghost" hidden style="border-color:#d29922;color:#d29922"></button>
   <button id="btnOpen" data-i18n="btn.open">打开图片</button>
   <input id="fileInput" type="file" accept="image/*,.dng,.DNG,.raw,.cr2,.nef,.arw" hidden>
@@ -83,6 +83,15 @@
       <button data-tab="pick" data-i18n="tab.pick">吸色</button>
       <button data-tab="ruler" data-i18n="tab.ruler">量尺</button>
       <button data-tab="annot" class="adv" data-i18n="tab.annot">块确认</button>
+    </div>
+
+    <!-- ============ 简单模式：一页三段（框选 / 吸色 / 量尺） ============ -->
+    <div id="panesWrap">
+    <div class="uiops" id="uiOps">
+      <span class="lab2" data-i18n="ui.ops">当前操作</span>
+      <button type="button" data-ops="roi" class="on" data-i18n="tab.roi">框选</button>
+      <button type="button" data-ops="pick" data-i18n="tab.pick">吸色</button>
+      <button type="button" data-ops="ruler" data-i18n="tab.ruler">量尺</button>
     </div>
 
     <!-- ============ 框选 ============ -->
@@ -237,7 +246,7 @@
     </div>
 
     <!-- ============ 块确认 ============ -->
-    <div class="pane" id="pane-annot">
+    <div class="pane adv" id="pane-annot">
       <div class="sect">
         <div class="row tight" style="justify-content:space-between">
           <h4 style="margin:0" data-i18n="annot.h">点块确认</h4>
@@ -261,6 +270,8 @@
       </div>
     </div>
 
+    </div><!-- /#panesWrap -->
+
     <div class="resultbox" id="resultBox">
       <div class="rgrip" id="resGrip" data-i18n-tip="res.grip.tip" title="上下拖动调整结果栏高度（双击复原）"></div>
       <div class="head"><span data-i18n="res.h">结果</span>
@@ -282,8 +293,8 @@
     </div>
   </aside>
 </main>
-<script src="i18n.js?v=369"></script>
-<script src="app.js?v=369"></script>
+<script src="i18n.js?v=370"></script>
+<script src="app.js?v=370"></script>
 <!-- 后台在算什么：左下角常驻，带秒数（用户看不到这个就会以为挂掉了）。
      放在提示条上方 52px，别压 #hint（bottom:12px 高 31px）。 -->
 <style>

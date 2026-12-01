@@ -162,7 +162,25 @@ body.ui-basic .adv{display:none!important}
 .basicOnly{display:none}
 body.ui-basic .basicOnly{display:block}
 body.ui-basic .guide.basicOnly{margin:0 0 8px;padding:8px 10px 7px}
-body.ui-basic .pane{padding-top:10px}
+/* 简单模式：三个页签合成一页（#panesWrap 是唯一滚动容器），用顶部「当前操作」决定画布行为。
+   专业模式 #panesWrap 是 display:contents，对原有布局零影响。 */
+#panesWrap{display:contents}
+body.ui-basic .tabs{display:none}
+body.ui-basic #panesWrap{display:flex;flex-direction:column;flex:1 1 auto;min-height:0;overflow-y:auto;
+  border-top:1px solid var(--line)}
+body.ui-basic .pane{display:block!important;flex:0 0 auto;min-height:0;overflow:visible;
+  border-top:1px solid var(--line);padding:10px 12px 12px;scroll-margin-top:42px}
+/* 块确认整页在简单模式不出现（页签也藏了）；id 选择器压过上面那条 .pane 规则 */
+body.ui-basic #pane-annot{display:none!important}
+body.ui-basic #pane-roi{padding-top:8px}
+.uiops{display:none}
+body.ui-basic .uiops{display:flex;align-items:center;gap:4px;padding:7px 10px;
+  position:sticky;top:0;z-index:6;background:var(--panel);border-bottom:1px solid var(--line)}
+.uiops .lab2{font-size:11px;color:var(--ink3);margin-right:4px;white-space:nowrap}
+.uiops button{background:var(--panel2);border:1px solid var(--line);color:var(--ink2);
+  padding:3px 10px;border-radius:7px;font-size:12px;font-weight:600}
+.uiops button.on{background:#fff;color:var(--accent);border-color:var(--accent);
+  box-shadow:inset 0 0 0 1px var(--accent)}
 /* ---------- 记录抽屉 ---------- */
 .drawer{position:fixed;left:0;top:0;bottom:0;width:392px;max-width:94vw;background:#fff;
   border-right:1px solid var(--line);box-shadow:0 8px 30px rgba(0,0,0,.18);
