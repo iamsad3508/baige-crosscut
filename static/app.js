@@ -341,10 +341,9 @@ function drawModelGrid() {
   // 注意：没有格子（比如还没吸色、或格子全落在刀带里）也必须继续画刀带和框，
   // 否则"点了铺格什么都没出现"——几何跟分类无关，该画就得画
   if (!g) return;
-  // 这一份格网/刀带只属于「算它时那组选区 + 那个刀宽」：选区或刀宽一变就不许再画，
+  // 这一份格网/刀带只属于「算它时那组选区」：选区一变就不许再画，
   // 否则删框、在别处重画框、拖框之后，橙色刀带仍赖在旧位置（用户实测 2.jpg）。
   try { if (S.gmGridSig && gmRoiSig() !== S.gmGridSig) return; } catch (_) {}
-  if (g.k != null && Math.abs((S.line || 0) - g.k) > 0.6) return;
   ctx.save();
   const dg = S.gmDrag || {};
   const gx = dg.kind === 'move' ? dg.gdx : 0, gy = dg.kind === 'move' ? dg.gdy : 0;
@@ -433,6 +432,7 @@ function gmBody(extra) {
     id: S.id, res: 'full', rois: S.rois.map(r => ({ box: r.box, ang: r.ang })),
     samples: S.samples.map(x => ({ rgb: x.rgb, role: x.role, manual: !!x.manual })),
     tol: S.tol, purity: S.purity, line_px: S.line, mode: S.exmode,
+    k_auto: !S.lineManual,      // 人没填过刀宽 → 服务端用认线量到的缝宽；填过（哪怕是 1 px）就听他的
     loc_tile: 64, loc_factor: 1.6, roi_native: S.roiNative,
     model: false,
     auto_cols: false,
@@ -2547,10 +2547,22 @@ async function copyText(txt) {
 /* 复制成 TSV（制表符分隔）：就复制眼睛看到的这几行——选区 / 脱落率 / 等级，
    粘进 Excel 自动分列；要看面积/露底/未分类这些明细，用「导出报告」。 */
 $('#resCopy').onclick = async () => {
-  if (!S.total) { setStatus(T('还没有结果可复制', 'No result to copy yet')); return; }
+  // 结果有两个来源：像素判法在 S.total/S.rows；按标准百格在 S.gm.total（整组选区一个数）。
+  // 以前只认 S.total，标准百格里点「复制」永远说「还没有结果可复制」。
+  const gm = (S.exmode === 'grid' && S.gm && S.gm.total && S.gm.total.pct != null) ? S.gm : null;
+  if (!S.total && !gm) { setStatus(T('还没有结果可复制', 'No result to copy yet')); return; }
   const pc = v => (v === undefined || v === null) ? '' : fmt(v, 2) + '%';
-  const out = (S.rows || []).map((r, i) => ['R' + (i + 1), pc(r.pct), r.astm || ''].join('\t'));
-  out.push([T('合计', 'Total'), pc(S.total.pct), S.total.astm || ''].join('\t'));
+  let out;
+  if (gm) {
+    // 标准百格是一次统计（整组选区合成一个数），别硬拆成每个框一行
+    const n = S.rois.length;
+    const name = n > 1 ? `R1..R${n}` : 'R1';
+    out = [[name, pc(gm.total.pct), gm.grade || gm.total.astm || ''].join('\t'),
+           [T('格数', 'cells'), (gm.cells || []).length, `${gm.cols}×${gm.rows}`].join('\t')];
+  } else {
+    out = (S.rows || []).map((r, i) => ['R' + (i + 1), pc(r.pct), r.astm || ''].join('\t'));
+    out.push([T('合计', 'Total'), pc(S.total.pct), S.total.astm || ''].join('\t'));
+  }
   const ok = await copyText(out.join('\r\n'));
   const btn = $('#resCopy');
   if (ok) {

@@ -65,7 +65,7 @@ MAX_ROI_PIXELS = 8_000_000
 
 # 算法版本：每次改动会影响判级数值的代码（吸色、容差、刀缝、判级阈值）就 +1。
 # 记录里存的是当时的版本，重开时能看出"数字为什么和存档不一样"。
-APP_VERSION = "3.0.25"      # 软件版本（发版时改；页面 <meta name="page-ver"> 与之不符就会提示刷新）
+APP_VERSION = "3.0.26"      # 软件版本（发版时改；页面 <meta name="page-ver"> 与之不符就会提示刷新）
 ALGO_VERSION = "2.17"      # 算法版本（改判级数值就 +1）
 
 app = FastAPI(title="百格分析", docs_url=None, redoc_url=None, openapi_url=None)
@@ -3785,6 +3785,7 @@ class GridReq(AnalyzeReq):
     rows: int = 0
     angle: float = 0.0           # 格网倾角（度，逆时针为正，与 PIL rotate 同向）
     k_band: float = 0.0          # 刀缝带宽（wire px）；0 = 用 line_px
+    k_auto: bool | None = None   # True=刀宽用认线实测值（人没填过）；None=老客户端，按 k_band≤1 判
     auto_angle: bool = False     # 让服务端先估一个角度回来（只给建议，不改请求）
     auto_counts: bool = False    # 让服务端自己数格数（认得出才用，认不出沿用 cols/rows）
     auto_cols: bool = False      # 只认列（行由人定）；auto_counts 同时打开两个方向
@@ -4972,7 +4973,11 @@ def api_grid(req: GridReq):
         # 结果同一张图 k=1 → 48.6%、k=10 → 12.1%，差 4 倍（实测 12×11 那张 CrossScan）。
         _k_in = float(req.k_band or req.line_px or 8.0)
         _k_auto = False
-        if _kest > 1.0 and _k_in <= 1.0:
+        # 「刀宽要不要听实测」现在由前端明说（k_auto）：人没填过 → 用认线量到的缝宽；
+        # 人填了 1 px 也算填过，就老老实实用 1 px（以前把「1 px」当"没填"的暗号，
+        # 于是手填 1 也被顶掉成实测值，界面上刀带宽和画出来的对不上）。
+        _want_auto = req.k_auto if req.k_auto is not None else (_k_in <= 1.0)
+        if _kest > 1.0 and _want_auto:
             k = float(_kest)
             _k_auto = True
         else:
