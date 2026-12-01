@@ -745,6 +745,8 @@ async function runModelGrid(extra) {
     if (rsig0 !== gmRoiSig()) return;
     if (!g.ok) {
       S.gm = null;
+      S.blocks = null;                                  // 格网没算出来 → 旧格子的块也不能留
+      try { renderBlocks(); } catch (_) {}
       try { syncLineSrcForMode(); } catch (_) {}     // 没算出格子 → 「格网未识别·沿用」
       const msg = g.reason || T('未识别出完整百格：请把选区框完整盖住划格区后再试',
                                 'No complete cross-cut grid detected — frame the full cross-cut area and try again');
@@ -812,6 +814,14 @@ async function runModelGrid(extra) {
     bgDone(T(`${nC} 格 · 脱落 ${fmt((g.total || {}).pct, 2)}%`, `${nC} cells · ${fmt((g.total || {}).pct, 2)}%`), false);
     setStatus(T(`按标准百格：有效完整格 ${nC} 个，刀宽 ${Math.round(g.k)} px，脱落 ${fmt((g.total || {}).pct, 2)}%`,
                 `Standard cross-cut: ${nC} complete cells, blade ${Math.round(g.k)} px, removal ${fmt((g.total || {}).pct, 2)}%`));
+    // 标准百格的蚂蚁线：与这份格网同源（有效格内、扣刀缝带的露底），格网一更新就重列一次
+    if (S.blocksOn && S.samples.length >= 2 && (g.cells || []).length) {
+      clearTimeout(S.blocksTimer);
+      S.blocksDue = true; refreshCalcBtn();
+      S.blocksTimer = setTimeout(() => listBlocks(true), 250);
+    } else if (S.blocks && S.blocks.sig !== blocksSig()) {
+      S.blocks = null; try { renderBlocks(); } catch (_) {}
+    }
     draw();
     try { updateKneeHint(); } catch (_) {}
   } catch (e) {
@@ -931,7 +941,17 @@ function drawAnnotations() {
 function drawBlockAnts() {
   const B = S.blocks;
   if (!B || !B.rois || !S.blocksOn) return;
+  // 标准百格：蚂蚁线只许画在「有效格」内部（pad=0 的格子并集）。格网还没出来 / 选区
+  // 签名已变 → gmCellPath() 为 null，直接不画：宁可没有线，也不画一条过期、没对齐的线。
+  // draw() 里紧随其后的 drawModelGrid() 会用原图把刀缝带擦掉、铺上橙色，所以最终
+  // 蚂蚁线只出现在「有效格内、刀缝带外」的红色露底区。
+  let _gcp = null;
+  if (S.exmode === 'grid') {
+    _gcp = gmCellPath();
+    if (!_gcp) return;
+  }
   ctx.save();
+  if (_gcp) ctx.clip(_gcp);
   ctx.globalAlpha = (B.sig === blocksSig()) ? 1 : 0.32;   // 参数刚改、新块还没回来：淡一点，别让它看着像结果
   ctx.lineWidth = 1;
   ctx.lineJoin = 'round';
@@ -950,9 +970,15 @@ function drawBlockAnts() {
       if (x1 - x0 < 9 || y1 - y0 < 9) {
         // 小块/细条在屏幕上只有几个像素：4-4 的虚线根本画不出来，看着就像“没有蚂蚁线”。
         // 这种情况至少给一个 9 屏幕像素的方框，保证眼睛能看到它在哪。
-        const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
-        const hw = Math.max(9, x1 - x0) / 2, hh = Math.max(9, y1 - y0) / 2;
-        ctx.rect(cx - hw, cy - hh, hw * 2, hh * 2);
+        // 标准百格例外：9×9 方框可能跨进刀缝带（带内不该有蚂蚁线），只按多边形轮廓描。
+        if (S.exmode === 'grid') {
+          sp.forEach((q, k) => { if (k) ctx.lineTo(q.x, q.y); else ctx.moveTo(q.x, q.y); });
+          ctx.closePath();
+        } else {
+          const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+          const hw = Math.max(9, x1 - x0) / 2, hh = Math.max(9, y1 - y0) / 2;
+          ctx.rect(cx - hw, cy - hh, hw * 2, hh * 2);
+        }
       } else {
         sp.forEach((q, k) => { if (k) ctx.lineTo(q.x, q.y); else ctx.moveTo(q.x, q.y); });
         ctx.closePath();
@@ -987,7 +1013,14 @@ function startAnts() {
 function drawBlocks() {
   const B = S.blocks;
   if (!B || !B.rois || !S.blocksOn) return;   // 换判法/换图时会置空，别当成有块
+  // 标准百格：块号同样只画在有效格内（刀缝带由 drawModelGrid() 覆盖擦掉）
+  let _gcpB = null;
+  if (S.exmode === 'grid') {
+    _gcpB = gmCellPath();
+    if (!_gcpB) return;
+  }
   ctx.save();
+  if (_gcpB) ctx.clip(_gcpB);
   ctx.globalAlpha = (B.sig === blocksSig()) ? 1 : 0.32;
   ctx.font = '600 10px ui-monospace,Menlo,Consolas,monospace';
   ctx.textAlign = 'center';
@@ -1589,6 +1622,9 @@ cv.addEventListener('pointerup', e => {
     S.gmColsManual = false; S.gmRowsManual = false; S.gmAngManual = false;
     S.gmCountsSig = ''; S.gmAutoSig = ''; S.gmLines = null;   // 新框：逐线的线集合重新认
     S.gm = null; S.gmGridSig = '';              // 旧格网/刀带对应上一组选区，新框一出现就作废
+    if (S.exmode === 'grid' && S.blocks) {      // 块也属于旧格网 → 一起清掉，别留过期蚂蚁线
+      S.blocks = null; try { renderBlocks(); } catch (_) {}
+    }
     dropOverlay();                              // 旧覆盖层是按上一组选区算的
     refreshRoiList(); syncRoiAngle(); draw();
     // 半自动没开 → 框完**不自动算**（用户要求：别替他先跑一遍，等他按「计算」或勾半自动）
@@ -3413,8 +3449,9 @@ function deleteRoi(i) {
   // 删掉选区，属于它的块（蚂蚁线/块号）必须跟着消失。原来的 block 数据是按 ROI 下标存的，
   // 不删就会留在画布上；而且 rois 一变 blocksSig() 就对不上 → 整片被画成 32% 透明，
   // 用户看到的就是“块没消失、只是变浅了”。这里连数据和签名一起收拾干净。
+  // 标准百格例外：块是按整份格网算的，删框后 S.gm 已作废，直接整份清掉（不 splice 留着画）。
   let hadBlocks = false;
-  if (S.blocks && Array.isArray(S.blocks.rois)) {
+  if (S.exmode !== 'grid' && S.blocks && Array.isArray(S.blocks.rois)) {
     if (i < S.blocks.rois.length) { S.blocks.rois.splice(i, 1); hadBlocks = true; }
     if (Array.isArray(S.blocks.excluded) && i < S.blocks.excluded.length) S.blocks.excluded.splice(i, 1);
     if (!S.blocks.rois.length) S.blocks = null;          // 一个选区都不剩 → 别再画
@@ -3429,6 +3466,10 @@ function deleteRoi(i) {
   // 重画框后）橙色刀带还赖在原来的位置，怎么点都不消失（用户实测 2.jpg）。
   const noRoi = !S.rois.length;
   S.gm = null;
+  if (S.exmode === 'grid' && S.blocks) {
+    S.blocks = null;
+    try { renderBlocks(); } catch (_) {}
+  }
   dropOverlay();
   refreshRoiList(); syncRoiAngle(); draw();
   // 半自动没开 → 删除也不自动重算（用户要求：没开半自动就别替他跑；要算按「计算」）
@@ -3734,6 +3775,7 @@ function setExmode(v) {
     scheduleGm(300);
   }
   S.blocks = null;
+  try { renderBlocks(); } catch (_) {}
   if (S.exmode === 'grid') {
     S.rows = null; S.total = null; S.autoRows = null; S.autoTotal = null;
     try { refreshRoiList(); } catch (_) {}
@@ -3751,10 +3793,18 @@ $('#selExmode').onchange = e => setExmode(e.target.value);
 function blocksSig() {
   // 判法(mode)、样本颜色也会改变块的分法，必须进签名——否则换了判法还拿旧编号沿用排除，
   // 那就是把“排除第 7 块”套到一个完全不同的块上。
-  return JSON.stringify({ k: S.line, tol: S.tol, pur: S.purity, res: S.res, rn: S.roiNative ? 1 : 0,
-                          md: S.exmode, lt: S.locTile || null, lf: S.locFactor || null,
-                          s: S.samples.map(x => x.rgb.join(',') + x.role),
-                          r: S.rois.map(x => x.box.map(v => Math.round(v * 10) / 10).concat([x.ang || 0])) });
+  const o = { k: S.line, tol: S.tol, pur: S.purity, res: S.res, rn: S.roiNative ? 1 : 0,
+              md: S.exmode, lt: S.locTile || null, lf: S.locFactor || null,
+              s: S.samples.map(x => x.rgb.join(',') + x.role),
+              r: S.rois.map(x => x.box.map(v => Math.round(v * 10) / 10).concat([x.ang || 0])) };
+  // 标准百格：块的分布来自格网本身，重认线 / 改刀宽 / 换格子都要让旧块签名立刻失效
+  if (S.exmode === 'grid') {
+    o.gm = (S.gm && S.gm.ok)
+      ? (gmRoiSig() + '|' + ((S.gm.cells || []).length) + '|' + ((S.gm.bands || []).length)
+         + '|' + Math.round((S.gm.k || 0) * 10))
+      : 'none';
+  }
+  return JSON.stringify(o);
 }
 
 async function listBlocks(silent) {
@@ -3762,20 +3812,39 @@ async function listBlocks(silent) {
   if (!S.id) return;
   if (!S.samples.length) { if (!silent) setStatus(T('先吸两个颜色再列块', 'Sample two colours before listing blocks')); return; }
   if (!S.rois.length) { if (!silent) setStatus(T('先框一个选区', 'Frame a region first')); return; }
+  // 标准百格：块来自格网本身，不能退回 'width' 像素口径。格网没出来 / 选区签名已变 → 直接清空，
+  // 等 runModelGrid() 算完再排一轮（否则会拿上一组格子的块套到新选区上）。
+  if (S.exmode === 'grid') {
+    if (!S.gm || !S.gm.ok || !(S.gm.cells || []).length
+        || (S.gmGridSig && gmRoiSig() !== S.gmGridSig)) {
+      S.blocks = null;
+      try { renderBlocks(); } catch (_) {}
+      draw();
+      return;
+    }
+  }
   if (!silent) setStatus(T('列出露底块…', 'Listing bare blocks…'));
   const my = ++S.blocksSeq;
   const sig = blocksSig();
   setBlocksBusy(true);
   const keepEx = (S.blocks && S.blocks.sig === sig) ? S.blocks.excluded : null;
   try {
-    const r = await post('api/blocks', {
+    const body = {
       id: S.id, res: S.res,
       rois: S.rois.map(x => ({ box: x.box, ang: x.ang || 0 })),
       samples: S.samples.map(s => ({ rgb: s.rgb, role: s.role, manual: !!s.manual })),
       tol: S.tol, purity: S.purity, line_px: S.line, mode: srvMode(),
       loc_tile: S.locTile || 64, loc_factor: S.locFactor || 1.6,
       roi_native: !!S.roiNative,
-    });
+    };
+    if (S.exmode === 'grid') {
+      body.res = 'full';                                   // 和 gmBody 一致（格子是 wire 坐标）
+      body.line_px = Math.max(1, Math.round(S.gm.k || S.line || 1));   // 必须取整，否则 422
+      body.mode = 'grid';
+      body.gm_cells = S.gm.cells.map(c => ({ quad: c.quad, roi: c.roi != null ? c.roi : 0 }));
+      body.gm_bands = (S.gm.bands || []).map(b => ({ quad: b.quad, roi: b.roi != null ? b.roi : 0 }));
+    }
+    const r = await post('api/blocks', body);
     if (my !== S.blocksSeq) return;                 // 又来了新的一次，这次结果作废
     if (!r.ok) { if (!silent) setStatus(r.reason || T('列块失败', 'Listing blocks failed')); return; }
     const excluded = r.rois.map((x, ri) => {
@@ -3832,6 +3901,7 @@ function isoOf(p) {
 
 /* 逐块排除要影响所有显示（右上胶囊、R1 标签、结果区），不能让用户再点一次计算 */
 function applyBlocks() {
+  if (S.exmode === 'grid') return;   // 标准百格的块只作标注展示，绝不让像素口径覆盖百格结果
   if (!S.autoTotal) return;
   const R = blocksCalc();
   const t = S.autoTotal;
@@ -3886,6 +3956,7 @@ function blocksText() {
 function renderBlocks() {
   const box = $('#blockList'), info = $('#blockInfo');
   const B = S.blocks;
+  const _grid = S.exmode === 'grid';
   if (!B) {
     box.innerHTML = '<div class="empty">' + T('还没列出。框好选区后会自动列（勾着「自动列出」时）。',
       'Nothing listed yet — with the switch on, blocks appear once a region is framed.') + '</div>';
@@ -3893,7 +3964,7 @@ function renderBlocks() {
     if (S.total) renderResult();
     return;
   }
-  const R = blocksCalc();
+  const R = _grid ? null : blocksCalc();
   const rows = [];
   if (!S.blocksOn) {
     rows.push('<div class="recnone" style="padding:6px 8px">'
@@ -3907,12 +3978,22 @@ function renderBlocks() {
   // 每个选区自己的块号都从 1 开始，必须分组显示，否则 4 个选区就有 4 个“1”，看不出谁是谁
   B.rois.forEach((r, ri) => {
     const sr = (S.rows && S.rows[ri]) || null;
-    const exN = B.excluded[ri] ? B.excluded[ri].size : 0;
+    // 标准百格：分组头必须用「同一份格网」的百分比与等级（S.gm.rois / 单选区 S.gm.total），
+    // 否则块清单旁边会并排一个像素口径的数，用户不知道信哪个。
+    const _gmr = _grid ? (((S.gm && S.gm.rois) || []).find(x => x && x.i === ri) || null) : null;
+    const _gpct = _grid ? (_gmr && _gmr.pct != null ? _gmr.pct
+                           : (((S.gm && S.gm.total) || {}).pct != null ? S.gm.total.pct : null)) : null;
+    const _ggrd = _grid ? ((_gmr && _gmr.grade) || (S.gm && S.gm.grade)
+                           || (_gpct != null ? gradeOf(_gpct) : '—')) : '';
+    const _mtxt = _grid
+      ? (_gpct != null ? fmt(_gpct, 2) + '% · ' + _ggrd : '—')
+      : (sr ? fmt(sr.pct, 2) + '% · ' + sr.astm : '—');
+    const exN = (!_grid && B.excluded[ri]) ? B.excluded[ri].size : 0;
     // 每个选区一个“独立盒子”：分组头只在自己的盒子里吸顶，滚出这个盒子就跟着走，
     // 否则多个 sticky 头都停在 top:0，滚到后面 R1 R2 R3 R4 会叠在一起。
     rows.push(`<div class="recgrp" data-roi="${ri}"><div class="recg">
       <span class="gname">R${ri + 1}</span>
-      <span class="gmeta">${sr ? fmt(sr.pct, 2) + '% · ' + sr.astm : '—'} ｜ ${r.blocks.length}${T(' 块', ' blocks')}${exN ? T(' · 已排除 ' + exN, ' · ' + exN + ' excluded') : ''}</span>
+      <span class="gmeta">${_mtxt} ｜ ${r.blocks.length}${T(' 块', ' blocks')}${exN ? T(' · 已排除 ' + exN, ' · ' + exN + ' excluded') : ''}</span>
     </div>`);
     if (!r.blocks.length) {
       rows.push('<div class="recnone">' + T('这个选区里没有够大的露底块。', 'No bare block large enough in this region.') + '</div></div>');
@@ -3924,25 +4005,39 @@ function renderBlocks() {
       rows.push(`<div class="reckitem" data-roi="${ri}" data-i="${b.i}">
         <span class="rk">${b.i + 1}</span>
         <span class="rv">${fmt(b.area, 0)} px · ${T('占露底 ', 'of bare ')}${fmt(share, 1)}%</span>
-        <button class="mini ${ex ? '' : 'on'}" data-act="toggle" data-roi="${ri}" data-i="${b.i}">${ex ? T('已排除', 'excluded') : T('算脱落', 'counts as removal')}</button>
+        <button class="mini ${ex ? '' : 'on'}" data-act="toggle" data-roi="${ri}" data-i="${b.i}"${_grid ? ' disabled' : ''}>${_grid ? T('仅展示', 'display only') : (ex ? T('已排除', 'excluded') : T('算脱落', 'counts as removal'))}</button>
       </div>`);
     });
     rows.push('</div>');
   });
   box.innerHTML = rows.join('') || ('<div class="empty">' + T('还没有块。框一个选区、或者调一下刀缝阈值就会自动列出来。',
     'No blocks yet — frame a region or change the cut threshold and they are listed automatically.') + '</div>');
-  info.textContent = R
-    ? [T(`共 ${R.n} 块，已排除 ${R.exN} 块（${fmt(R.exA, 0)} px）`,
-         `${R.n} blocks, ${R.exN} excluded (${fmt(R.exA, 0)} px)`),
-       T(`脱落 ${fmt(R.pct, 2)}% → ${R.astm} / ${R.iso}`,
-         `removal ${fmt(R.pct, 2)}% → ${R.astm} / ${R.iso}`),
-       T(`自动口径 ${fmt(R.auto, 2)}%（不减任何块）`,
-         `automatic basis ${fmt(R.auto, 2)}% (no blocks excluded)`)].join('\n')
-    : '—';
+  if (_grid) {
+    // 标准百格：这些块只标注「有效格内、刀缝带外的露底红区」，不参与任何统计
+    const _tg = (S.gm && S.gm.grade) || '—';
+    const _tp = ((S.gm && S.gm.total) || {}).pct;
+    const _n = B.rois.reduce((a, x) => a + x.blocks.length, 0);
+    info.textContent = [
+      T(`共 ${_n} 块（有效格内露底红区，仅作标注展示）`,
+        `${_n} blocks (bare area inside complete cells — display only)`),
+      _tp != null ? T(`按标准百格：脱落 ${fmt(_tp, 2)}% → ${_tg}`,
+                      `standard cross-cut: removal ${fmt(_tp, 2)}% → ${_tg}`) : '—',
+    ].join('\n');
+  } else {
+    info.textContent = R
+      ? [T(`共 ${R.n} 块，已排除 ${R.exN} 块（${fmt(R.exA, 0)} px）`,
+           `${R.n} blocks, ${R.exN} excluded (${fmt(R.exA, 0)} px)`),
+         T(`脱落 ${fmt(R.pct, 2)}% → ${R.astm} / ${R.iso}`,
+           `removal ${fmt(R.pct, 2)}% → ${R.astm} / ${R.iso}`),
+         T(`自动口径 ${fmt(R.auto, 2)}%（不减任何块）`,
+           `automatic basis ${fmt(R.auto, 2)}% (no blocks excluded)`)].join('\n')
+      : '—';
+  }
   if (S.total) renderResult();
 }
 
 function toggleBlock(ri, i) {
+  if (S.exmode === 'grid') return;    // 百格块仅作标注展示，排除操作一律不生效
   const B = S.blocks;
   if (!B || !B.rois[ri]) return;
   if (B.sig !== blocksSig()) { setStatus(T('块正在按新参数更新，稍等一下再点', 'Blocks are updating for the new parameters — wait a moment')); return; }
@@ -4091,7 +4186,7 @@ async function saveRecord() {
   btn.disabled = true; btn.textContent = T('保存中…', 'Saving…');
   try {
     const B = S.blocks;
-    const R = B ? blocksCalc() : null;
+    const R = (S.exmode !== 'grid' && B) ? blocksCalc() : null;   // 百格块仅作展示，不写进 pct/excl
     const excl = B ? B.rois.map((r, ri) => [...B.excluded[ri]].sort((a, b) => a - b)) : null;
     const r = await post('api/records/save', {
       id: S.id, name: S.name || T('未命名', 'untitled'), res: S.res,

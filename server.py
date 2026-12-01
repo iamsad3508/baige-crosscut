@@ -65,7 +65,7 @@ MAX_ROI_PIXELS = 8_000_000
 
 # 算法版本：每次改动会影响判级数值的代码（吸色、容差、刀缝、判级阈值）就 +1。
 # 记录里存的是当时的版本，重开时能看出"数字为什么和存档不一样"。
-APP_VERSION = "3.0.36"      # 软件版本（发版时改；页面 <meta name="page-ver"> 与之不符就会提示刷新）
+APP_VERSION = "3.0.37"      # 软件版本（发版时改；页面 <meta name="page-ver"> 与之不符就会提示刷新）
 ALGO_VERSION = "2.17"      # 算法版本（改判级数值就 +1）
 
 app = FastAPI(title="百格分析", docs_url=None, redoc_url=None, openapi_url=None)
@@ -794,6 +794,11 @@ class BlocksReq(BaseModel):
     min_area: int = 30
     max_blocks: int = 240
     roi_native: bool = False
+    # 标准百格（mode="grid"）：前端把 /api/grid 认出来的有效格子与刀带四边形原样带回来，
+    # 服务端按与 _line_model 完全同源的掩膜出块（有效格内、扣掉刀缝带），不再走 morph_open。
+    # 老客户端 / api_regress.py 不带这两个字段 → 空列表 → 沿用原像素口径，行为不变。
+    gm_cells: list[dict] = []
+    gm_bands: list[dict] = []
 
 
 class AnnotReq(BaseModel):
@@ -2174,6 +2179,92 @@ def blocks(req: BlocksReq):
         masks = _masks(shape2, rois_v) if rois_v else [np.ones(shape2, bool)]
 
         k = max(1, int(round(view.len_in(req.line_px))))
+        if req.mode == "grid":
+            # ---- 标准百格：与 _line_model 的「红=露底 / 绿=漆膜」渲染完全同源 ----
+            # 有效格内（cell_sub）× 扣掉刀缝带（band_sub）的露底 = 蚂蚁线要描的区域。
+            # 这里绝不读写 sess._kept_cache、绝不调用 cc.keep_mask（那套是 morph_open 像素口径）。
+            keep_all_g = np.zeros(shape2, bool)
+            single_g = (len(masks) == 1)
+            out_g = []
+            for ri_idx, m in enumerate(masks):
+                if not req.gm_cells:
+                    out_g.append({"A": int(m.sum()), "kept": 0, "denom": 0, "coat": 0,
+                                  "sub_raw": 0, "blocks": [], "others": 0})
+                    continue
+                rr = np.flatnonzero(m.any(1))
+                ccc = np.flatnonzero(m.any(0))
+                if not rr.size or not ccc.size:
+                    out_g.append({"A": 0, "kept": 0, "denom": 0, "coat": 0,
+                                  "sub_raw": 0, "blocks": [], "others": 0})
+                    continue
+                r0, r1, c0, c1 = rr[0], rr[-1] + 1, ccc[0], ccc[-1] + 1
+                mb = m[r0:r1, c0:c1]
+                hh, ww = r1 - r0, c1 - c0
+                # 归属：单选区全归它；多选区按 roi 下标过滤（刀带允许 roi=None/-1）
+                if single_g:
+                    my_cells, my_bands = req.gm_cells, req.gm_bands
+                else:
+                    my_cells = [c for c in req.gm_cells if c.get("roi") == ri_idx]
+                    my_bands = [b for b in req.gm_bands if b.get("roi") in (None, -1, ri_idx)]
+
+                def _quad_img(quads):
+                    im = Image.new("L", (ww, hh), 0)
+                    dr = ImageDraw.Draw(im)
+                    for it in quads:
+                        q = it.get("quad") or []
+                        if len(q) < 3:
+                            continue
+                        pts = []
+                        for p in q:
+                            vx, vy = view.to_view(float(p[0]), float(p[1]))
+                            pts.append((vx - c0, vy - r0))
+                        dr.polygon(pts, fill=255)   # 同一张 L 掩膜，交叉/重叠只算 1 次
+                    return np.asarray(im) > 127
+
+                cell_sub = _quad_img(my_cells) & mb          # 严格不越出选区 mask
+                band_sub = _quad_img(my_bands)
+                subc = np.zeros(mb.shape, bool)
+                coat_sub = np.zeros(mb.shape, bool)
+                for j, role in enumerate(roles):
+                    if role == cc.ROLE_SUB:
+                        subc |= (labels[r0:r1, c0:c1] == j)
+                    elif role == cc.ROLE_COAT:
+                        coat_sub |= (labels[r0:r1, c0:c1] == j)
+                subc &= mb
+                coat_sub &= mb
+                # 核心掩膜：有效格内露底、扣掉刀缝带（= 标准百格红色渲染区）
+                kept = subc & cell_sub & (~band_sub)
+                pp_all = (coat_sub | subc) & cell_sub
+                area_all = int(pp_all.sum())
+                band_sub_c = int((subc & cell_sub & band_sub).sum())
+                denom_px = max(0, area_all - band_sub_c)
+                coat_px = int((coat_sub & cell_sub & (~band_sub)).sum())
+                sub_raw = int((subc & cell_sub).sum())
+                comps, rest = _components_fast(kept, int(req.min_area), int(req.max_blocks))
+                for (ar_, _cx_, _cy_, px0, py0, px1, py1) in comps:
+                    keep_all_g[r0 + py0:r0 + py1 + 1, c0 + px0:c0 + px1 + 1] |= \
+                        kept[py0:py1 + 1, px0:px1 + 1]
+                bl = []
+                for i, (a, cx, cy, x0, y0, x1, y1) in enumerate(comps):
+                    wx, wy = view.to_wire(cx + c0, cy + r0)
+                    bx0, by0 = view.to_wire(x0 + c0, y0 + r0)
+                    bx1, by1 = view.to_wire(x1 + 1 + c0, y1 + 1 + r0)
+                    sub_b = kept[y0:y1 + 1, x0:x1 + 1]
+                    _outer, _holes = _trace_loops(sub_b)
+                    ol = [view.to_wire(px + x0 + c0, py + y0 + r0) for (px, py) in _outer]
+                    holes_w = [[[round(x, 1), round(y, 1)]
+                                for (x, y) in [view.to_wire(px + x0 + c0, py + y0 + r0)
+                                               for (px, py) in h]] for h in _holes]
+                    bl.append({"i": i, "area": a, "cx": round(wx, 1), "cy": round(wy, 1),
+                               "box": [int(round(bx0)), int(round(by0)),
+                                       int(round(bx1)), int(round(by1))],
+                               "outline": [[round(x, 1), round(y, 1)] for (x, y) in ol],
+                               "holes": holes_w})
+                out_g.append({"A": int(m.sum()), "kept": int(kept.sum()), "denom": denom_px,
+                              "coat": coat_px, "sub_raw": sub_raw,
+                              "blocks": bl, "others": int(rest)})
+            return {"ok": True, "k": int(req.line_px), "k_px": k, "mode": "grid", "grid": True,
+                    "rois": out_g, "contour_url": _contour_png(keep_all_g, samples, view, req)}
         _prof = os.environ.get("BAIGE_PROF")
         _t0 = time.time()
         keep_all = np.zeros(shape2, bool)       # 视图口径的全部块像素（画布轮廓图用）
