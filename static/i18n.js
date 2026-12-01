@@ -130,11 +130,29 @@
     'pur.h.tip': '控制漆膜/基材混色过渡带的剔除宽度：0.50 不剔除，0.75 剔除混色带',
     'rz.zoom': '放大到 100%',
     'rz.fit': '适应窗口',
-    'res.grip.tip': '上下拖动调整结果栏高度（双击复原）'
+    'res.grip.tip': '上下拖动调整结果栏高度（双击复原）',
+    'ui.basic': '简单',
+    'ui.pro': '专业',
+    'ui.tip': '简单：只留必用的几步；专业：全部参数',
+    'ui.guide.h': '三步出结果',
+    'ui.guide.1': '左上「打开图片」选一张划格照片',
+    'ui.guide.2': '在图上拖出划格区，松手就自动出结果',
+    'ui.guide.3': '颜色点错了：切「吸色」，点一下漆膜、点一下基材',
+    'ui.guide.x': '关掉这条提示',
+    'ui.roi.hint': '在图上拖出划格区；右键删框；图上 R1 标签带脱落率与等级'
   };
 
   var EN = {
     'brand.name': 'Baige',
+    'ui.basic': 'Simple',
+    'ui.pro': 'Pro',
+    'ui.tip': 'Simple: only the few steps you need; Pro: every parameter',
+    'ui.guide.h': 'Three steps to a result',
+    'ui.guide.1': 'Pick a cross-cut photo with “Open image” (top left)',
+    'ui.guide.2': 'Drag a frame over the scored area — the result appears on release',
+    'ui.guide.3': 'Wrong colours? Switch to “Pick”, tap the coating once, then the exposed substrate',
+    'ui.guide.x': 'Dismiss this note',
+    'ui.roi.hint': 'Drag a frame on the photo; right-click deletes it; the R1 tag shows bare area and grade',
     'btn.open': 'Open image',
     'btn.calc': '▶ Calculate',
     'btn.report': 'Export report',

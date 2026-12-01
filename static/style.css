@@ -152,6 +152,17 @@ button{white-space:nowrap}
   .brand small{display:none}
 }
 
+/* ---------- 界面模式：简单 / 专业 ----------
+   简单模式只在显示层收起（.adv 隐藏），元素、id、默认值、事件绑定全部保留，
+   所以 payload() 与后端请求一字不改。 */
+.uimode{display:flex;gap:2px;padding:2px;border:1px solid var(--line);border-radius:8px;background:var(--panel2);flex:0 0 auto}
+.uimode button{background:transparent;border:1px solid transparent;color:var(--ink2);padding:3px 9px;border-radius:6px;font-size:12px;font-weight:600}
+.uimode button.on{background:#fff;color:var(--accent);border-color:var(--line);box-shadow:0 1px 2px rgba(0,0,0,.06)}
+body.ui-basic .adv{display:none!important}
+.basicOnly{display:none}
+body.ui-basic .basicOnly{display:block}
+body.ui-basic .guide.basicOnly{margin:0 0 8px;padding:8px 10px 7px}
+body.ui-basic .pane{padding-top:10px}
 /* ---------- 记录抽屉 ---------- */
 .drawer{position:fixed;left:0;top:0;bottom:0;width:392px;max-width:94vw;background:#fff;
   border-right:1px solid var(--line);box-shadow:0 8px 30px rgba(0,0,0,.18);

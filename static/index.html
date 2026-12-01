@@ -3,32 +3,36 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="page-ver" content="3.0.37">
+<meta name="page-ver" content="3.0.38">
 <title>百格分析 — ASTM D3359 / ISO 2409</title>
-<link rel="stylesheet" href="style.css?v=368">
+<link rel="stylesheet" href="style.css?v=369">
 </head>
 <body>
 <div class="topbar">
-  <div class="brand"><span data-i18n="brand.name">百格分析</span><small id="verTag" data-i18n-tip="ver.tip" title="页面版本：跟服务端不一致说明浏览器用了缓存" style="margin-left:6px;opacity:.7">v3.0.37</small></div>
+  <div class="brand"><span data-i18n="brand.name">百格分析</span><small id="verTag" data-i18n-tip="ver.tip" title="页面版本：跟服务端不一致说明浏览器用了缓存" style="margin-left:6px;opacity:.7">v3.0.38</small></div>
   <button id="verNew" class="ghost" hidden style="border-color:#d29922;color:#d29922"></button>
   <button id="btnOpen" data-i18n="btn.open">打开图片</button>
   <input id="fileInput" type="file" accept="image/*,.dng,.DNG,.raw,.cr2,.nef,.arw" hidden>
   <button id="btnCalc" class="primary" data-i18n="btn.calc">▶ 计算</button>
   <button id="btnReport" data-i18n="btn.report">导出报告</button>
-  <button id="btnPng" data-i18n="btn.png">导出标注图</button>
+  <button id="btnPng" class="adv" data-i18n="btn.png">导出标注图</button>
   <button id="btnRec"><span data-i18n="btn.rec">记录</span> <span id="recCount" class="cnt">0</span></button>
-  <label class="switch" data-i18n-tip="chk.semi.tip" title="框完就自动吸色+定阈值+出结果（不可盲信，只当起点）">
+  <label class="switch adv" data-i18n-tip="chk.semi.tip" title="框完就自动吸色+定阈值+出结果（不可盲信，只当起点）">
     <input type="checkbox" id="chkSemi" checked> <span data-i18n="chk.semi">半自动</span>
   </label>
 
-  <label class="switch" data-i18n-tip="chk.roinative.tip" title="只把选区那一块按原图像素分析（不降到 6MP）：小选区更细、更快、更省内存；忽略刀缝宽度仍按画布口径">
+  <label class="switch adv" data-i18n-tip="chk.roinative.tip" title="只把选区那一块按原图像素分析（不降到 6MP）：小选区更细、更快、更省内存；忽略刀缝宽度仍按画布口径">
     <input type="checkbox" id="chkRoiNative" checked> <span data-i18n="chk.roinative">选区原生</span>
   </label>
-  <label class="switch" data-i18n-tip="chk.detail.tip" title="勾上才显示判定余量、露底厚度分布、色差/容差敏感性、每选区像素构成等明细；关着只给总判级 + 每个选区的脱落率与判级 + 合计">
+  <label class="switch adv" data-i18n-tip="chk.detail.tip" title="勾上才显示判定余量、露底厚度分布、色差/容差敏感性、每选区像素构成等明细；关着只给总判级 + 每个选区的脱落率与判级 + 合计">
     <input type="checkbox" id="chkDetail"> <span data-i18n="chk.detail">诊断明细</span>
   </label>
   <div class="spacer"></div>
   <button id="warnPill" class="warnpill" style="display:none" title="" data-i18n="pill.knee">⚠ 判法没定出刀缝宽度</button>
+  <div class="uimode" id="uiModeSw" role="group" aria-label="界面模式">
+    <button type="button" data-uimode="basic" class="on" data-i18n="ui.basic" data-i18n-tip="ui.tip" title="简单：只留必用的几步；专业：全部参数">简单</button>
+    <button type="button" data-uimode="pro" data-i18n="ui.pro" data-i18n-tip="ui.tip" title="简单：只留必用的几步；专业：全部参数">专业</button>
+  </div>
 </div>
 
 <div id="drawer" class="drawer">
@@ -52,7 +56,7 @@
         <input type="checkbox" id="chkOverlay" checked> <span data-i18n="chk.overlay">覆盖层</span>
       </label>
       <button id="btnFit" class="ghost" data-i18n="btn.fit" data-i18n-tip="btn.fit.tip" title="Ctrl+0 / 双击画布">适应窗口</button>
-      <button id="btnOne" class="ghost" data-i18n="btn.one" data-i18n-tip="btn.one.tip" title="Ctrl+1：1 图像像素 = 1 屏幕像素">1:1</button>
+      <button id="btnOne" class="ghost adv" data-i18n="btn.one" data-i18n-tip="btn.one.tip" title="Ctrl+1：1 图像像素 = 1 屏幕像素">1:1</button>
       <span id="zoomLabel" class="zoom">—</span>
     </div>
     <div class="canvas-wrap" id="wrap">
@@ -78,12 +82,23 @@
       <button data-tab="roi" class="on" data-i18n="tab.roi">框选</button>
       <button data-tab="pick" data-i18n="tab.pick">吸色</button>
       <button data-tab="ruler" data-i18n="tab.ruler">量尺</button>
-      <button data-tab="annot" data-i18n="tab.annot">块确认</button>
+      <button data-tab="annot" class="adv" data-i18n="tab.annot">块确认</button>
     </div>
 
     <!-- ============ 框选 ============ -->
     <div class="pane on" id="pane-roi">
-      <div class="sect">
+      <div class="guide basicOnly" id="guideBasic">
+        <div class="ghead"><b data-i18n="ui.guide.h">三步出结果</b>
+          <button class="gx" id="guideBasicX" type="button" data-i18n-tip="ui.guide.x" title="关掉这条提示" aria-label="关掉这条提示">×</button></div>
+        <ol class="glist">
+          <li data-i18n="ui.guide.1">左上「打开图片」选一张划格照片</li>
+          <li data-i18n="ui.guide.2">在图上拖出划格区，松手就自动出结果</li>
+          <li data-i18n="ui.guide.3">颜色点错了：切「吸色」，点一下漆膜、点一下基材</li>
+        </ol>
+      </div>
+      <div class="muted basicOnly" id="basicRoiHint" style="margin:-2px 0 8px;line-height:1.6" data-i18n="ui.roi.hint">在图上拖出划格区；右键删框；图上 R1 标签带脱落率与等级</div>
+      <div class="muted basicOnly" id="basicAuto" style="margin:-2px 0 8px;line-height:1.65"></div>
+      <div class="sect adv">
         <div class="row tight" style="justify-content:space-between">
           <h4 style="margin:0" data-i18n="roi.h">选区</h4>
           <span class="muted" style="font-size:11px;flex:1 1 auto;text-align:right" data-i18n="roi.side">图上拖出划格区，可拖多个</span>
@@ -126,7 +141,7 @@
         </div>
       </div>
 
-      <div class="sect">
+      <div class="sect adv">
         <h4 data-i18n="tol.h">颜色容差</h4>
         <div class="row tight">
           <span class="lab" data-i18n="tol.auto">自动容差</span>
@@ -140,7 +155,7 @@
         <div class="muted" id="tolHint" style="display:none;margin-top:6px;line-height:1.55;padding:6px 8px;border-left:2px solid rgba(140,148,158,.5);background:rgba(140,148,158,.07);border-radius:0 4px 4px 0"></div>
       </div>
 
-      <div class="sect">
+      <div class="sect adv">
         <h4 data-i18n="pur.h" data-i18n-tip="pur.h.tip" title="控制漆膜/基材混色过渡带的剔除宽度：0.50 不剔除，0.75 剔除混色带">露底纯度</h4>
         <div class="row">
           <input type="range" id="rngPurity" min="0.5" max="0.99" step="0.01" value="0.5">
@@ -149,7 +164,7 @@
         <div class="muted" id="purityInfo" data-i18n="pur.info">0.50 = 不剔除过渡带</div>
       </div>
 
-      <details class="sect">
+      <details class="sect adv">
         <summary class="muted" style="cursor:pointer;font-size:11.5px" data-i18n="tips.h">调参说明（点开）</summary>
         <div class="tips" style="margin-top:6px" data-i18n="tips.body">
           <b>① 容差</b>：先留「自动」。未分类 &gt;10% 说明容差太小或颜色没吸全；<br>
@@ -162,7 +177,7 @@
     <!-- ============ 量尺 / 百格 ============ -->
     <div class="pane" id="pane-ruler">
       <div id="kneeWarn" class="warnband" style="display:none;margin:0 0 8px"></div>
-      <div class="sect">
+      <div class="sect adv">
         <div class="row tight" style="justify-content:space-between">
           <h4 style="margin:0" data-i18n="ruler.h">标尺标定</h4>
           <span class="muted" style="font-size:11px" data-i18n="ruler.hint_short">点 4 下：第 1 条刻度两端 → 第 2 条两端</span>
@@ -213,7 +228,7 @@
           </select>
         </div>
         <div class="muted" id="exmodeInfo" style="margin-top:4px;font-size:11px"></div>
-        <div class="muted" id="kneeInfo" style="margin-top:4px"></div>
+        <div class="muted adv" id="kneeInfo" style="margin-top:4px"></div>
       <div id="gmWrap" hidden style="border-top:1px solid var(--line);padding-top:8px;margin-top:8px">
         <div class="muted" id="gmTrace" style="font-size:11px"></div>
         <div class="muted" id="gmInfo" style="margin-top:4px"></div>
@@ -267,8 +282,8 @@
     </div>
   </aside>
 </main>
-<script src="i18n.js?v=368"></script>
-<script src="app.js?v=368"></script>
+<script src="i18n.js?v=369"></script>
+<script src="app.js?v=369"></script>
 <!-- 后台在算什么：左下角常驻，带秒数（用户看不到这个就会以为挂掉了）。
      放在提示条上方 52px，别压 #hint（bottom:12px 高 31px）。 -->
 <style>

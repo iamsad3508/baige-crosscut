@@ -2216,6 +2216,7 @@ function renderKneeWarn() {
       if (b) b.click();
     };
   }
+  try { renderBasicAuto(); } catch (_) {}
 }
 
 function goRulerTab() {
@@ -3327,6 +3328,7 @@ function syncParams() {
   $('#chkSemi').checked = S.semi;
   $('#chkOverlay').checked = S.showOverlay;
   updatePurityInfo();
+  try { renderBasicAuto(); } catch (_) {}
 }
 
 /* 与服务端 _auto_tol_of 同一套换算：整数，6~120 */
@@ -3758,6 +3760,7 @@ function applyExmode(v) {
   try { refreshGmK(); } catch (_) {}
   try { syncLineSrcForMode(); } catch (_) {}  // 刀缝来源标签（记录/量尺/手设 不覆盖）
   try { updateKneeHint(); } catch (_) {}     // 换判法立刻刷新/隐藏 k 曲线
+  try { renderBasicAuto(); } catch (_) {}    // 简单模式那行只读跟着判法换
 }
 function setExmode(v) {
   applyExmode(v);
@@ -4995,6 +4998,68 @@ wrap.addEventListener('drop', e => {
   if (f) upload(f);
 });
 
+/* ---------------- 界面模式：简单 / 专业 ----------------
+   只切显示。控件的 id、默认值、事件绑定、payload() 与后端请求全部不动；
+   简单模式把「半自动开 / 明细关 / 不画块」临时写进内存，切回专业时按
+   localStorage 里用户自己的偏好恢复，不会把专业设置写坏。 */
+function uiIsBasic() { return document.body.classList.contains('ui-basic'); }
+function blocksPrefOn() { try { return localStorage.getItem('baige.showBlocks') !== '0'; } catch (_) { return true; } }
+
+/* 简单模式没有「刀缝宽度」这个概念可调时，把生效值变成一行读数 */
+function renderBasicAuto() {
+  const el = $('#basicAuto'); if (!el) return;
+  if (!uiIsBasic()) { el.textContent = ''; return; }
+  const MO = { auto_blk: T('按块数回落', 'by block count'),
+               width: T('按露底分布', 'by bare-area width'),
+               grid: T('按标准百格', 'standard grid') };
+  const srcEl = $('#lineSrc');
+  const src = (srcEl && srcEl.textContent || '').trim();
+  el.textContent = T('自动：', 'Auto: ') + (MO[S.exmode] || S.exmode)
+    + '　·　' + T('刀缝宽度 ', 'cut width ') + S.line + ' px' + (src ? ' ' + src : '')
+    + '　·　' + T('容差 ', 'tolerance ') + S.tol + (S.autoTol ? T('（自动）', ' (auto)') : '')
+    + '　·　' + T('纯度 ', 'purity ') + (Math.round(S.purity * 100) / 100).toFixed(2);
+}
+
+function applyUiMode(m) {
+  const basic = m !== 'pro';
+  document.body.classList.toggle('ui-basic', basic);
+  $$('#uiModeSw button').forEach(b => b.classList.toggle('on', b.dataset.uimode === (basic ? 'basic' : 'pro')));
+  if (basic) {
+    S.semi = true; S.detail = false; S.blocksOn = false;
+    // 画布默认按框选操作：从「量尺/吸色」切进简单模式时回到框选页，
+    // 页签即画布模式，框选激活时不可能误触发量刀缝。
+    const b0 = $$('.tabs button').find(x => x.dataset.tab === 'roi');
+    if (b0 && !b0.classList.contains('on')) b0.click();
+  } else {
+    S.semi = prefGet('semi', true);
+    S.detail = prefGet('detail', false);
+    S.blocksOn = blocksPrefOn();
+  }
+  if ($('#chkSemi')) $('#chkSemi').checked = S.semi;
+  if ($('#chkDetail')) $('#chkDetail').checked = S.detail;
+  if ($('#chkBlocks')) $('#chkBlocks').checked = S.blocksOn;
+  try { renderBlocks(); } catch (_) {}
+  try { renderResult(); } catch (_) {}
+  try { renderBasicAuto(); } catch (_) {}
+  try { draw(); } catch (_) {}
+  try { localStorage.setItem('baige.uiMode', basic ? 'basic' : 'pro'); } catch (_) {}
+}
+$$('#uiModeSw button').forEach(b => {
+  b.onclick = e => { e.preventDefault(); applyUiMode(b.dataset.uimode); };
+});
+/* 简单模式的三步提示：× 关掉后记住（跟量尺/块确认的用法说明同一套做法） */
+(function bindBasicGuide() {
+  const box = $('#guideBasic'), btn = $('#guideBasicX');
+  let off = false;
+  try { off = localStorage.getItem('baige.guide.basic') === '1'; } catch (_) {}
+  if (box && off) box.classList.add('hide');
+  if (btn) btn.onclick = e => {
+    e.preventDefault(); e.stopPropagation();
+    if (box) box.classList.add('hide');
+    try { localStorage.setItem('baige.guide.basic', '1'); } catch (_) {}
+  };
+})();
+
 /* 启动 */
 S.softOn = false; try { localStorage.removeItem('baige.soft'); } catch (_) {}   // 软权重已撤下，旧开关作废
 try { S.blocksOn = localStorage.getItem('baige.showBlocks') !== '0'; } catch (_) { S.blocksOn = true; }
@@ -5018,6 +5083,9 @@ try { updateKneeHint(); } catch (_) {}
 resizeCanvas();
 syncParams();
 setStatus(T('滚轮缩放 · 中键拖动平移 · 双击适应窗口', 'Wheel to zoom · middle-drag to pan · double-click to fit'));
+/* 界面模式：默认简单，记住上次选择（只切显示，参数与请求不变） */
+try { applyUiMode(localStorage.getItem('baige.uiMode') === 'pro' ? 'pro' : 'basic'); }
+catch (_) { applyUiMode('basic'); }
 
 /* 版本自检：本页的 <meta page-ver> 与服务端 /api/version 不一致时，
    说明浏览器还拿着旧页面（改了界面却看不见），顶栏给一个「点此刷新」。 */
