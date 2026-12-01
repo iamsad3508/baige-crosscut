@@ -12,6 +12,7 @@
 """
 import math
 
+import os
 import numpy as np
 from PIL import Image, ImageFilter
 
@@ -915,6 +916,10 @@ def detect_lines4(gray, box, max_lines=26):
             "polarity": ("bright" if top[2] > 0 else "dark"), "why": ""}
 
 
+# 量缝宽用的相对电平：0.50 = 半高宽（含刀缝两侧的渐变），0.70 = 只量缝芯
+W_LEVEL = float(os.environ.get('BAIGE_W_LEVEL', '0.70'))
+
+
 def _merge_doublets(p, cand, dip=0.55):
     """把「同一条缝的两条亮边」并成一个峰。
 
@@ -1211,7 +1216,7 @@ def _peaks_v2(prof, valid, sign, rel=0.32):
     mgap = float(np.median(gaps))
     fwhms = []
     for k in pk:
-        half = 0.5 * float(rn[k])
+        half = W_LEVEL * float(rn[k])
         l = int(k)
         while l > i0 and rn[l] > half:
             l -= 1
