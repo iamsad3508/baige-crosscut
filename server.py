@@ -65,7 +65,7 @@ MAX_ROI_PIXELS = 8_000_000
 
 # 算法版本：每次改动会影响判级数值的代码（吸色、容差、刀缝、判级阈值）就 +1。
 # 记录里存的是当时的版本，重开时能看出"数字为什么和存档不一样"。
-APP_VERSION = "3.0.57"      # 软件版本（发版时改；页面 <meta name="page-ver"> 与之不符就会提示刷新）
+APP_VERSION = "3.0.58"      # 软件版本（发版时改；页面 <meta name="page-ver"> 与之不符就会提示刷新）
 ALGO_VERSION = "2.17"      # 算法版本（改判级数值就 +1）
 
 app = FastAPI(title="百格分析", docs_url=None, redoc_url=None, openapi_url=None)

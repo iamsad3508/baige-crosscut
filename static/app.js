@@ -5121,21 +5121,20 @@ $$('#uiModeSw button').forEach(b => {
   };
 })();
 
-/* ---------------- 框选示范动画（简单模式专用） ----------------
+/* ---------------- 框选示范动画（自带百格样板，不需要先导入图片） ----------------
    简单模式不教“点颜色”（颜色由半自动自动取），用户只要在图上拖一个框。
-   这里在画布上循环演示一次：按住 → 拖出方框 → 松手出结果。
-   只画在独立覆盖层 #cvDemo（pointer-events:none），不碰 S.rois / payload() / 任何计算。
-   停止条件：框一出现、切到专业、用户点 ×（记住）、或用户开始自己拖。 */
-const DEMO_CYCLE = 8400;
+   这里用和吸色/块确认同一块合成样板，演一件事：按住 → 拖出框 → 松手判读 → 右键删框。
+   只画在独立覆盖层 #cvDemo（pointer-events:none），不碰 S.rois / payload() / 任何计算。 */
+const DEMO_CYCLE = 9800;
 const demoCv = $('#cvDemo');
 const demoG = demoCv ? demoCv.getContext('2d') : null;
 let demoRaf = 0, demoT0 = 0, demoOn = false, demoOnce = false, demoDismissed = false;
 try { demoDismissed = localStorage.getItem('baige.demo.basic') === '1'; } catch (_) {}
 
 function demoWanted(force) {
-  if (!S.img || !demoG) return false;
-  if (force) return true;                     // 专业模式点「看示范」也能放
-  if (!uiIsBasic()) return false;             // 自动播放只在简单模式
+  if (!demoG) return false;
+  if (force) return true;                     // 手动点「看示范」：没导入图也能放
+  if (!uiIsBasic() || !S.img) return false;   // 自动播放：有图、简单模式
   if (S.rois.length || demoDismissed) return false;
   return true;
 }
@@ -5183,108 +5182,149 @@ function demoFrame(now) {
   const g = demoG;
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
   g.clearRect(0, 0, W, H);
-  const el = now - demoT0;
-  if (demoOnce && el > DEMO_CYCLE) { demoStop(); return; }
-  const p = (el % DEMO_CYCLE) / DEMO_CYCLE;
+  const t = (now - demoT0) % DEMO_CYCLE;
+  const fade = Math.min(1, t / 260) * (t > DEMO_CYCLE - 620 ? Math.max(0, (DEMO_CYCLE - t) / 620) : 1);
+  g.fillStyle = 'rgba(6,8,12,0.62)'; g.fillRect(0, 0, W, H);
+  const L = rdLayout(W < 560 || H < 520);
+  const f = Math.max(0.42, Math.min(L.narrow ? 1.3 : 1.25, (W - 18) / L.W, (H - 18) / L.H));
+  const ox = (W - L.W * f) / 2, oy = (H - L.H * f) / 2;
+  g.save(); g.translate(ox, oy); g.scale(f, f); g.globalAlpha = fade;
+  demoDraw(g, t, L);
+  g.restore();
+  if (demoOnce && t > DEMO_CYCLE - 700) { demoStop(); return; }
+  demoRaf = requestAnimationFrame(demoFrame);
+}
+function demoDraw(g, t, L) {
+  g.save();
+  g.shadowColor = 'rgba(0,0,0,.55)'; g.shadowBlur = 34; g.shadowOffsetY = 12;
+  demoRoundRect(g, 0, 0, L.W, L.H, 16); g.fillStyle = '#11161e'; g.fill();
+  g.restore();
+  demoRoundRect(g, 0.5, 0.5, L.W - 1, L.H - 1, 16); g.strokeStyle = '#2c3542'; g.lineWidth = 1; g.stroke();
 
-  // 只示范在图片真正显示出来的那块区域里
-  const s = scale();
-  const vx0 = Math.max(0, S.panX), vy0 = Math.max(0, S.panY);
-  const vx1 = Math.min(W, S.panX + S.w * s), vy1 = Math.min(H, S.panY + S.h * s);
-  if (vx1 - vx0 < 140 || vy1 - vy0 < 140) { demoRaf = requestAnimationFrame(demoFrame); return; }
-  const vw = vx1 - vx0, vh = vy1 - vy0;
-  const ax = vx0 + vw * 0.17, ay = vy0 + vh * 0.16;
-  const bx = ax + vw * 0.62, by = ay + vh * 0.60;
-  const ccx = ax + (bx - ax) / 2, ccy = ay + (by - ay) / 2;
+  const cap = t < 2000 ? T('在图上拖一个框，框住整片百格', 'Drag a box around the whole cross-cut')
+    : t < 4400 ? T('按住并拖动，把整片百格框进去', 'Press and drag around the whole grid')
+    : t < 6000 ? T('松手 → 框内自动判读', 'Release — it reads the box automatically')
+    : t < 8000 ? T('长按或右键点框 → 删除选区', 'Long-press or right-click the box → delete')
+    : T('删掉可以重新框，一个框算一次', 'Deleted — frame again; one box, one result');
+  rdPill(g, cap, L.W / 2, L.narrow ? 24 : 26, L.W - 24, t >= 4400 && t < 8000);
 
-  // 一段动画演两件事：①按住拖出框、松手出结果；②长按/右键点框，把框删掉。
-  //  0–.07 按下  .07–.34 拖  .34–.52 停住（松手出结果）
-  //  .52–.62 光标挪进框里  .62–.70 右键/长按  .70–.80 框消失  .80–1 空一段再循环
+  const side = L.narrow ? 300 : 340;
+  const px = L.narrow ? (L.W - side) / 2 : 22;
+  const py = L.narrow ? 44 : 56;
+  const photo = ccSample(g, px, py, side, side);
+
+  const ax = photo.x + 10, ay = photo.y + 10;
+  const bx = photo.x + photo.w - 10, by = photo.y + photo.h - 10;
+  const ccx = (ax + bx) / 2, ccy = (ay + by) / 2;
+
+  // 0–2.0 开场；2.0–4.4 拖；4.4–6.0 停住（判读）；6.0–7.0 光标进框；7.0–8.0 右键；
+  // 8.0–9.0 框淡出
   let k = 0, alpha = 1;
-  if (p >= 0.07 && p < 0.34) k = (p - 0.07) / 0.27;
-  else if (p >= 0.34 && p < 0.80) k = 1;
-  if (p >= 0.70 && p < 0.80) alpha = 1 - (p - 0.70) / 0.10;
-  if (p >= 0.80) { k = 0; alpha = 0; }
+  if (t >= 2000 && t < 4400) k = (t - 2000) / 2400;
+  else if (t >= 4400 && t < 8000) k = 1;
+  if (t >= 8000 && t < 9000) alpha = 1 - (t - 8000) / 1000;
+  if (t >= 9000) { k = 0; alpha = 0; }
   k = k * k * (3 - 2 * k);
 
-  if (alpha > 0.01) {
-    // 拖动时框的右下角就是鼠标：蚂蚁线必须跟着指针长，别先画满再等指针到位
+  if (k > 0.004 && alpha > 0.01) {
     const cornerX = ax + (bx - ax) * k, cornerY = ay + (by - ay) * k;
-    let cx = cornerX, cy = cornerY;
-    if (p >= 0.52) {                       // 抬手后光标滑到框中间，准备右键删掉它
-      const u = rdEase((p - 0.52) / 0.10);
-      cx += (ccx - cx) * u; cy += (ccy - cy) * u;
-    }
     const rw = Math.max(2, cornerX - ax), rh = Math.max(2, cornerY - ay);
-    const delPress = p >= 0.62 && p < 0.70;
     g.save();
-    g.globalAlpha = alpha;
-    if (k > 0.004) {
-      demoRoundRect(g, ax, ay, rw, rh, 6);
-      g.fillStyle = 'rgba(78,161,255,.13)'; g.fill();
-      g.setLineDash([9, 6]); g.lineDashOffset = -el / 45;      // 蚂蚁线一直走
-      g.lineWidth = 2.5; g.strokeStyle = '#4ea1ff'; g.stroke();
-      g.setLineDash([]);
+    g.globalAlpha *= alpha;
+    demoRoundRect(g, ax, ay, rw, rh, 4);
+    g.fillStyle = 'rgba(78,161,255,.10)'; g.fill();
+    ccAnts(g, ax, ay, rw, rh, t);
+    // 尺寸小字贴在框内右下
+    if (k > 0.35) {
+      const s = Math.round(rw) + ' × ' + Math.round(rh);
+      g.font = '600 10px system-ui,sans-serif';
+      g.fillStyle = 'rgba(255,255,255,.72)'; g.textAlign = 'right'; g.textBaseline = 'bottom';
+      g.fillText(s, ax + rw - 6, ay + rh - 5);
     }
-    // 右键/长按：两圈扩散 + 光标压一下
-    if (p >= 0.62 && p < 0.78) {
-      const u = Math.min(1, (p - 0.62) / 0.12);
-      [0, 0.18].forEach((d, i) => {
-        const uu = Math.max(0, Math.min(1, u - d));
-        if (uu <= 0) return;
-        g.beginPath(); g.arc(ccx, ccy, 10 + uu * 40, 0, Math.PI * 2);
-        g.strokeStyle = 'rgba(255,120,120,' + (0.7 * (1 - uu)).toFixed(3) + ')';
-        g.lineWidth = 2; g.stroke();
-      });
-    }
-    // 指针
-    const pulse = 0.5 + 0.5 * Math.sin(el / 250);
-    g.beginPath(); g.arc(cx, cy, (delPress ? 15 : 20) + pulse * 7, 0, Math.PI * 2);
-    g.fillStyle = 'rgba(78,161,255,' + (0.10 + 0.10 * (1 - pulse)).toFixed(3) + ')'; g.fill();
-    g.save();
-    if (delPress) { g.translate(cx, cy); g.scale(0.88, 0.88); g.translate(-cx, -cy); }
-    g.beginPath();
-    g.moveTo(cx, cy); g.lineTo(cx, cy + 19); g.lineTo(cx + 4.6, cy + 14.8);
-    g.lineTo(cx + 8.6, cy + 23); g.lineTo(cx + 12, cy + 21.4); g.lineTo(cx + 8.2, cy + 13.4);
-    g.lineTo(cx + 14.4, cy + 12.9); g.closePath();
-    g.fillStyle = '#fff'; g.fill();
-    g.lineWidth = 1.4; g.strokeStyle = 'rgba(10,14,20,.85)'; g.stroke();
-    g.restore();
-
-    // 右键菜单小条：贴着指针，写着“删除选区”
-    if (p >= 0.625 && p < 0.78) {
-      const chip = T('× 删除选区', '× Delete region');
-      g.font = '600 12px system-ui,"PingFang SC","Microsoft YaHei",sans-serif';
-      const cw = g.measureText(chip).width + 20, chh = 26;
-      let mx = cx + 16, my = cy - 44;
-      if (mx + cw > W - 6) mx = cx - cw - 12;
-      if (my < 6) my = cy + 24;
-      demoRoundRect(g, mx, my, cw, chh, 7);
-      g.fillStyle = 'rgba(28,16,18,.94)'; g.fill();
-      g.strokeStyle = 'rgba(255,120,120,.6)'; g.lineWidth = 1; g.stroke();
-      g.fillStyle = '#ffb4b4'; g.textAlign = 'left'; g.textBaseline = 'middle';
-      g.fillText(chip, mx + 10, my + chh / 2 + 0.5);
-    }
-
-    // 一句说明贴在框的上方（贴边时挪到框内）
-    let label;
-    if (p >= 0.70) label = T('已删除 · 可以重新框', 'Deleted — frame again');
-    else if (p >= 0.52) label = T('长按或右键点框 → 删除', 'Long-press or right-click the box → delete');
-    else if (p >= 0.34) label = T('松手 → 自动出结果', 'Release → result');
-    else label = T('按住并拖动，框住整片百格', 'Press and drag around the grid');
-    g.font = '600 13px system-ui,"PingFang SC","Microsoft YaHei",sans-serif';
-    const bw = g.measureText(label).width + 22, bh = 28;
-    let lx = ax + (bx - ax) / 2 - bw / 2, ly = ay - bh - 10;
-    if (ly < 6) ly = ay + 10;
-    lx = Math.max(6, Math.min(W - bw - 6, lx));
-    demoRoundRect(g, lx, ly, bw, bh, 8);
-    g.fillStyle = 'rgba(12,16,22,.88)'; g.fill();
-    g.strokeStyle = 'rgba(120,170,255,.55)'; g.lineWidth = 1; g.stroke();
-    g.fillStyle = '#dbe8ff'; g.textAlign = 'left'; g.textBaseline = 'middle';
-    g.fillText(label, lx + 11, ly + bh / 2 + 0.5);
     g.restore();
   }
-  demoRaf = requestAnimationFrame(demoFrame);
+
+  // 判读完成的小绿标（贴在框右上）
+  if (t >= 4400 && t < 6000 && alpha > 0.5) {
+    const done = T('✓ 框内已判读', '✓ Box read');
+    g.font = '600 12px system-ui,sans-serif';
+    const w = g.measureText(done).width + 22, h = 26;
+    let dx = bx - w, dy = by + 10;
+    demoRoundRect(g, dx, dy, w, h, 7);
+    g.fillStyle = 'rgba(14,32,20,.94)'; g.fill();
+    g.strokeStyle = 'rgba(63,185,80,.65)'; g.lineWidth = 1; g.stroke();
+    g.fillStyle = '#7ee787'; g.textAlign = 'left'; g.textBaseline = 'middle';
+    g.fillText(done, dx + 11, dy + h / 2 + 0.5);
+  }
+
+  // 右侧 / 下方：三步清单，当前步高亮
+  const cur = t < 4400 ? 0 : t < 6000 ? 1 : t < 8000 ? 2 : 1;
+  const steps = [
+    T('按住拖出一个框', 'Press and drag a box'),
+    T('松手 → 自动判读', 'Release → auto result'),
+    T('右键 / 长按 → 删除', 'Right-click / long-press → delete'),
+  ];
+  const sx = L.narrow ? px : px + side + 22;
+  const sy = L.narrow ? py + side + 18 : py + 6;
+  steps.forEach((txt, i) => {
+    const y = sy + i * (L.narrow ? 24 : 30);
+    const act = i === cur;
+    g.beginPath(); g.arc(sx + 7, y + 9, 4.6, 0, Math.PI * 2);
+    g.fillStyle = act ? '#4ea1ff' : 'rgba(255,255,255,.16)'; g.fill();
+    g.fillStyle = act ? '#dbe8ff' : '#77808f';
+    g.font = (act ? '600 ' : '') + (L.narrow ? 11.5 : 12.5) + 'px system-ui,"PingFang SC",sans-serif';
+    g.textAlign = 'left'; g.textBaseline = 'middle';
+    g.fillText(txt, sx + 20, y + 9.5);
+  });
+
+  // 右键/长按：两圈扩散
+  if (t >= 7000 && t < 8000) {
+    const u = Math.min(1, (t - 7000) / 900);
+    [0, 0.18].forEach(d => {
+      const uu = Math.max(0, Math.min(1, u - d));
+      if (uu <= 0) return;
+      g.beginPath(); g.arc(ccx, ccy, 10 + uu * 40, 0, Math.PI * 2);
+      g.strokeStyle = 'rgba(255,120,120,' + (0.75 * (1 - uu)).toFixed(3) + ')';
+      g.lineWidth = 2; g.stroke();
+    });
+    // 「× 删除选区」小条
+    const chip = T('× 删除选区', '× Delete region');
+    g.font = '600 12px system-ui,"PingFang SC",sans-serif';
+    const cw = g.measureText(chip).width + 20, chh = 26;
+    let mx = ccx + 18, my = ccy - 46;
+    if (mx + cw > L.W - 8) mx = ccx - cw - 16;
+    if (my < 8) my = ccy + 22;
+    demoRoundRect(g, mx, my, cw, chh, 7);
+    g.fillStyle = 'rgba(28,16,18,.94)'; g.fill();
+    g.strokeStyle = 'rgba(255,120,120,.6)'; g.lineWidth = 1; g.stroke();
+    g.fillStyle = '#ffb4b4'; g.textAlign = 'left'; g.textBaseline = 'middle';
+    g.fillText(chip, mx + 10, my + chh / 2 + 0.5);
+  }
+
+  // 光标
+  const ca = Math.min(1, Math.max(0, (t - 380) / 260));
+  if (ca > 0.01) {
+    let cx, cy;
+    if (t < 2000) { cx = px + side * 0.86; cy = py + side * 0.9; }
+    else if (t < 4400) {
+      const u = rdEase((t - 2000) / 2400);
+      cx = ax + (bx - ax) * u; cy = ay + (by - ay) * u;
+    } else if (t < 7000) {
+      const u = rdEase((t - 6000) / 800);
+      cx = bx + (ccx - bx) * u; cy = by + (ccy - by) * u;
+    } else { cx = ccx; cy = ccy; }
+    const press = (t >= 6900 && t < 7000) || (t >= 2000 && t < 2100) || (t >= 4300 && t < 4400);
+    g.save(); g.globalAlpha *= ca;
+    g.translate(cx, cy);
+    if (press) g.scale(0.86, 0.86);
+    g.beginPath(); g.arc(0, 0, 13, 0, Math.PI * 2);
+    g.fillStyle = 'rgba(78,161,255,' + (press ? 0.28 : 0.16) + ')'; g.fill();
+    g.beginPath();
+    g.moveTo(0, 0); g.lineTo(0, 17); g.lineTo(4.2, 13.4); g.lineTo(7.8, 20.6);
+    g.lineTo(10.8, 19.2); g.lineTo(7.4, 12.2); g.lineTo(13, 11.8); g.closePath();
+    g.fillStyle = '#fff'; g.fill(); g.lineWidth = 1.3; g.strokeStyle = 'rgba(10,14,20,.85)'; g.stroke();
+    g.restore();
+  }
 }
 
 (function bindDemo() {
@@ -5296,13 +5336,12 @@ function demoFrame(now) {
     demoStop();
   };
   const again = $('#btnDemo');
-  if (again) again.onclick = e => {
-    e.preventDefault();
-    demoDismissed = false;
-    try { localStorage.removeItem('baige.demo.basic'); } catch (_) {}
-    demoOnce = false;
-    demoStart(true);
-  };
+  if (again) again.onclick = e => { e.preventDefault(); demoPlayOnce(); };
+  const again2 = $('#btnDemoAgain');
+  if (again2) again2.onclick = e => { e.preventDefault(); demoPlayOnce(); };
+  document.addEventListener('keydown', e => {
+    if (demoOn && (e.key === 'Escape' || e.key === 'Esc')) { e.preventDefault(); demoStop(); }
+  });
 })();
 
 /* ---------------- 标尺标定示范（手动触发，循环播放） ----------------
@@ -5978,12 +6017,7 @@ function blkDraw(g, t, L) {
   const b2 = $('#btnBlockDemo');
   if (b2) b2.onclick = e => { e.preventDefault(); blkStart(); };
   const b3 = $('#btnDemoPro');            // 专业模式「选区」：手动放框选示范
-  if (b3) b3.onclick = e => {
-    e.preventDefault();
-    if (!S.img) { setStatus(T('先打开一张图片，再看示范', 'Open an image first, then watch the demo')); return; }
-    demoOnce = false;
-    demoStart(true);
-  };
+  if (b3) b3.onclick = e => { e.preventDefault(); demoOnce = false; demoStart(true); };
   [['#pickTipX', pkStop], ['#blockTipX', blkStop]].forEach(([sel, fn]) => {
     const x = $(sel); if (x) x.onclick = e => { e.preventDefault(); fn(); };
   });
