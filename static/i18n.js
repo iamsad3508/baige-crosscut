@@ -142,7 +142,14 @@
     'ui.guide.2': '在图上拖出划格区，松手就自动出结果',
     'ui.guide.3': '颜色点错了：切「吸色」，点一下漆膜、点一下基材',
     'ui.guide.x': '关掉这条提示',
-    'ui.roi.hint': '在图上拖出划格区；右键删框；图上 R1 标签带脱落率与等级'
+    'ui.roi.hint': '在图上拖出划格区；右键删框；图上 R1 标签带脱落率与等级',
+    'demo.tip': '示范：拖框出结果 · 右键/长按删框',
+    'demo.sub': '颜色自动识别，不用点颜色',
+    'demo.close': '关掉示范',
+    'demo.again': '▶ 看一遍框选示范',
+    'demo.again.sub': '颜色是自动取的，不用点颜色',
+    'rdemo.btn': '▶ 看示范',
+    'rdemo.close': '关闭示范（Esc）'
   };
 
   var EN = {
@@ -159,6 +166,13 @@
     'ui.guide.3': 'Wrong colours? Switch to “Pick”, tap the coating once, then the exposed substrate',
     'ui.guide.x': 'Dismiss this note',
     'ui.roi.hint': 'Drag a frame on the photo; right-click deletes it; the R1 tag shows bare area and grade',
+    'demo.tip': 'Demo: drag to frame · right-click/long-press deletes',
+    'demo.sub': 'Colours are automatic — no tapping needed',
+    'demo.close': 'Hide this demo',
+    'demo.again': '▶ Watch the framing demo',
+    'demo.again.sub': 'Colours are automatic — no need to tap them',
+    'rdemo.btn': '▶ Demo',
+    'rdemo.close': 'Close demo (Esc)',
     'btn.open': 'Open image',
     'btn.calc': '▶ Calculate',
     'btn.report': 'Export report',
