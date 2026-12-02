@@ -153,7 +153,14 @@
     'rdemo.tip': '示范：标尺标定',
     'rdemo.sub': '点 4 下 → 填长度 → 确定 · 不会改动当前标定',
     'rdemo.btn2': '▶ 标尺标定示范',
-    'rdemo.btn2.sub': '钢尺怎么标定，看一遍就会'
+    'rdemo.btn2.sub': '钢尺怎么标定，看一遍就会',
+    'demo.pro': '▶ 看示范',
+    'pickdemo.tip': '示范：吸色',
+    'pickdemo.sub': '点漆膜、再点基材，两个颜色就够',
+    'pickdemo.btn': '▶ 看示范',
+    'blockdemo.tip': '示范：块确认',
+    'blockdemo.sub': '点块号排除误判，再点恢复',
+    'blockdemo.btn': '▶ 看示范'
   };
 
   var EN = {
@@ -181,6 +188,13 @@
     'rdemo.sub': '4 clicks → enter length → confirm · your calibration is untouched',
     'rdemo.btn2': '▶ Ruler calibration demo',
     'rdemo.btn2.sub': 'See how a steel ruler is calibrated',
+    'demo.pro': '▶ Demo',
+    'pickdemo.tip': 'Demo: colour sampling',
+    'pickdemo.sub': 'Click the coating, then the substrate — two colours are enough',
+    'pickdemo.btn': '▶ Demo',
+    'blockdemo.tip': 'Demo: block check',
+    'blockdemo.sub': 'Click a block number to exclude it, click again to restore',
+    'blockdemo.btn': '▶ Demo',
     'btn.open': 'Open image',
     'btn.calc': '▶ Calculate',
     'btn.report': 'Export report',

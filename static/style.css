@@ -89,13 +89,13 @@ main{display:flex;height:calc(100% - 52px);min-height:0}
 /* 手机上 filebar 是画布内的浮层（top:8），提示条要躲到它下面，别压住「覆盖层/适应窗口」 */
 
 /* ---------- 标尺标定示范（手动触发） ---------- */
-#cvRuleDemo{position:absolute;left:0;top:0;display:none;pointer-events:none;z-index:5}
-#cvRuleDemo.on{display:block}
+#cvRuleDemo,#cvPickDemo,#cvBlockDemo{position:absolute;left:0;top:0;display:none;pointer-events:none;z-index:5}
+#cvRuleDemo.on,#cvPickDemo.on,#cvBlockDemo.on{display:block}
 .btnmini{padding:3px 8px;font-size:11.5px;flex:0 0 auto}
 /* 手机上示范要整块画布：放演示时把参数面板临时收成一条，关掉就恢复 */
 @media (max-width:860px){
-  body.ruler-demo .side{height:42px}
-  body.ruler-demo .side .pane{display:none!important}
+  body.tut-open .side{height:42px}
+  body.tut-open .side .pane{display:none!important}
 }
 
 /* ---------- side ---------- */

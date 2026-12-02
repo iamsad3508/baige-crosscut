@@ -3395,8 +3395,6 @@ function updateSuggest() {
 }
 
 function refreshRoiList() {
-  const dr = $('#demoRow');                 // 已经有框了就不再劝“看示范”
-  if (dr) dr.classList.toggle('hide', !!S.rois.length);
   const box = $('#roiList');
   if (!S.rois.length) {
     box.innerHTML = '<div class="empty">' + T('还没有选区：在图上拖出划格区', 'No region yet — drag a box around the cross-hatch area') + '</div>';
@@ -5135,12 +5133,15 @@ let demoRaf = 0, demoT0 = 0, demoOn = false, demoOnce = false, demoDismissed = f
 try { demoDismissed = localStorage.getItem('baige.demo.basic') === '1'; } catch (_) {}
 
 function demoWanted(force) {
-  if (!uiIsBasic() || !S.img || !demoG) return false;
-  if (!force && (S.rois.length || demoDismissed)) return false;
+  if (!S.img || !demoG) return false;
+  if (force) return true;                     // 专业模式点「看示范」也能放
+  if (!uiIsBasic()) return false;             // 自动播放只在简单模式
+  if (S.rois.length || demoDismissed) return false;
   return true;
 }
 function demoStart(force) {
   if (!demoWanted(force)) { demoStop(); return; }
+  if (typeof rdStop === 'function') { rdStop(); pkStop(); blkStop(); }
   demoOn = true;
   const tip = $('#demoTip'); if (tip) tip.classList.add('on');
   demoCv.classList.add('on');
@@ -5311,8 +5312,8 @@ function demoFrame(now) {
    循环播放，只有 × / Esc 才关。
    版式两套：宽屏横版 780×440；窄屏竖版 360×460（手机屏幕窄，横版字号会小到看不清）。 */
 let rdRaf = 0, rdT0 = 0, rdOn = false;
-const RD_CLICKS = [800, 1300, 2100, 2600];     // 四次点击时刻（ms）
-const RD_CYCLE = 8200;                          // 一轮的时长，循环播放
+const RD_CLICKS = [2500, 3000, 3800, 4300];    // 四次点击时刻（ms）；开场那句先停 2.2 s
+const RD_CYCLE = 10200;                          // 一轮的时长，循环播放
 const rdCv = $('#cvRuleDemo');
 const rdG = rdCv ? rdCv.getContext('2d') : null;
 
@@ -5334,10 +5335,11 @@ function rdLayout(narrow) {
 }
 function rdStart() {
   if (!rdG || rdOn) return;
+  pkStop(); blkStop(); demoStop();
   rdOn = true;
   rdCv.classList.add('on');
   const tip = $('#rdemoTip'); if (tip) tip.classList.add('on');
-  document.body.classList.add('ruler-demo');   // 手机上先把参数面板收起来，给示范腾地方
+  document.body.classList.add('tut-open');   // 手机上先把参数面板收起来，给示范腾地方
   rdT0 = performance.now();
   rdRaf = requestAnimationFrame(rdFrame);
 }
@@ -5347,7 +5349,7 @@ function rdStop() {
   if (rdCv) rdCv.classList.remove('on');
   if (rdG) { rdG.setTransform(1, 0, 0, 1, 0, 0); rdG.clearRect(0, 0, rdCv.width, rdCv.height); }
   const tip = $('#rdemoTip'); if (tip) tip.classList.remove('on');
-  document.body.classList.remove('ruler-demo');
+  document.body.classList.remove('tut-open');
 }
 /* 光标轨迹：到达时刻略早于点击时刻；点完第 4 下直接去输入框（不再绕到旁边） */
 function rdCursorAt(L, t) {
@@ -5355,9 +5357,9 @@ function rdCursorAt(L, t) {
   const inC = [L.inX + L.inW / 2, L.fy + L.fh / 2];
   const btnC = [L.btnX + L.btnW / 2, L.fy + L.fh / 2];
   const stops = [
-    [0, L.W * 0.34, L.H * 0.30], [700, AX, L.ry + 3], [1200, AX, L.ry + 27],
-    [2000, BX, L.ry + 3], [2500, BX, L.ry + 27],
-    [3100, inC[0], inC[1]], [4300, inC[0], inC[1]], [4800, btnC[0], btnC[1]], [RD_CYCLE, btnC[0], btnC[1]],
+    [0, L.W * 0.34, L.H * 0.30], [2400, AX, L.ry + 3], [2900, AX, L.ry + 27],
+    [3700, BX, L.ry + 3], [4200, BX, L.ry + 27],
+    [4900, inC[0], inC[1]], [6100, inC[0], inC[1]], [6600, btnC[0], btnC[1]], [RD_CYCLE, btnC[0], btnC[1]],
   ];
   for (let i = 0; i < stops.length - 1; i++) {
     const a = stops[i], b = stops[i + 1];
@@ -5370,12 +5372,13 @@ function rdCursorAt(L, t) {
   return { x: l[1], y: l[2] };
 }
 function rdCaption(t) {
-  if (t < 500) return T('把钢尺压在样品旁边，一起拍进画面', 'Put a steel ruler next to the sample in the same photo');
-  if (t < 1800) return T('① 点第一条刻度线的两端', '① Click both ends of the first graduation line');
-  if (t < 2700) return T('② 再点另一条刻度线的两端（如 1 cm、6 cm）',
+  if (t < 2200) return T('拍照片时，把钢尺压在样品旁边一起拍进去',
+    'When you take the photo, put a steel ruler next to the sample');
+  if (t < 3500) return T('① 点第一条刻度线的两端', '① Click both ends of the first graduation line');
+  if (t < 4400) return T('② 再点另一条刻度线的两端（如 1 cm、6 cm）',
     '② Click both ends of a second line (say 1 cm and 6 cm)');
-  if (t < 4300) return T('③ 填上两条刻度之间的实际长度', '③ Enter the real distance between the two lines');
-  if (t < 5200) return T('④ 点「确定」，标定完成', '④ Press “Confirm” — calibration done');
+  if (t < 6000) return T('③ 填上两条刻度之间的实际长度', '③ Enter the real distance between the two lines');
+  if (t < 6900) return T('④ 点「确定」，标定完成', '④ Press “Confirm” — calibration done');
   return T('✓ 标定完成：量刀缝就会换算成毫米', '✓ Calibrated: seam widths become millimetres');
 }
 function rdFrame(now) {
@@ -5427,7 +5430,7 @@ function rdDraw(g, t, L) {
   const ry = L.ry, rh = L.rh, rx = L.rx, rw = L.rw, cm = L.cm;
   const AX = rx + cm * 1, BX = rx + cm * 6;     // 两条示范刻度线：1 cm / 6 cm
   const unit = rdUnit();
-  const done = t >= 5200;
+  const done = t >= 6900;
 
   // 卡片
   g.save();
@@ -5438,7 +5441,7 @@ function rdDraw(g, t, L) {
 
   // 步骤气泡：① ② 在尺子上面，③ ④ 在输入行上面
   const cap = rdCaption(t);
-  if (t < 2700) rdPill(g, cap, rx + rw / 2, ry - 38, L.W - 24, false);
+  if (t < 4400) rdPill(g, cap, rx + rw / 2, ry - 38, L.W - 24, false);
   else rdPill(g, cap, (L.labelX + L.btnX + L.btnW) / 2, L.fy - 34, L.W - 24, done);
 
   // 尺子
@@ -5496,8 +5499,8 @@ function rdDraw(g, t, L) {
   });
 
   // 长度括号：第 4 个点之后、光标已经离开尺子时出现
-  if (t >= 2800) {
-    const a = Math.min(1, (t - 2800) / 220);
+  if (t >= 4500) {
+    const a = Math.min(1, (t - 4500) / 220);
     const by = ry + rh + 16;
     g.save(); g.globalAlpha *= a;
     g.strokeStyle = '#8fb6ef'; g.lineWidth = 1.4;
@@ -5524,14 +5527,14 @@ function rdDraw(g, t, L) {
   const inC = L.inX + L.inW / 2;
   demoRoundRect(g, L.inX, fy, L.inW, fh, 8);
   g.fillStyle = '#0b0f15'; g.fill();
-  g.strokeStyle = (t >= 2900 && t < 4700) ? '#4ea1ff' : '#39445a';
-  g.lineWidth = (t >= 2900 && t < 4700) ? 1.8 : 1; g.stroke();
-  const typed = t >= 3300;
+  g.strokeStyle = (t >= 4800 && t < 6500) ? '#4ea1ff' : '#39445a';
+  g.lineWidth = (t >= 4800 && t < 6500) ? 1.8 : 1; g.stroke();
+  const typed = t >= 5200;
   g.font = '600 14px system-ui,sans-serif';
   g.fillStyle = typed ? '#e7eef9' : '#4b5668';
   g.textAlign = 'center';
   g.fillText(typed ? '5' : '—', inC, fy + fh / 2 + 1);
-  if (typed && t < 4700 && (Math.floor(t / 480) % 2) === 0) {
+  if (typed && t < 6500 && (Math.floor(t / 480) % 2) === 0) {
     g.fillStyle = '#4ea1ff'; g.fillRect(inC + 7, fy + 9, 1.6, fh - 18);
   }
   // 单位
@@ -5541,8 +5544,8 @@ function rdDraw(g, t, L) {
   g.fillStyle = '#c8d0dd'; g.font = '12px system-ui,sans-serif'; g.textAlign = 'center';
   g.fillText(unit + '  ▾', uC, fy + fh / 2 + 1);
   // 确定按钮
-  const pressed = (t >= 4700 && t < 4830);
-  const btnDone = t >= 4830;
+  const pressed = (t >= 6500 && t < 6630);
+  const btnDone = t >= 6630;
   const bC = L.btnX + L.btnW / 2;
   g.save();
   if (pressed) { g.translate(bC, fy + fh / 2); g.scale(0.96, 0.96); g.translate(-bC, -(fy + fh / 2)); }
@@ -5582,6 +5585,323 @@ function rdDraw(g, t, L) {
   if (x) x.onclick = e => { e.preventDefault(); rdStop(); };
   document.addEventListener('keydown', e => {
     if (rdOn && (e.key === 'Escape' || e.key === 'Esc')) { e.preventDefault(); rdStop(); }
+  });
+})();
+
+/* ---------------- 吸色示范（专业模式，手动触发，循环） ----------------
+   演示：在照片上点一下完好漆膜、再点一下露底基材 → 两行色样就位。
+   和其他示范一样：独立覆盖层、pointer-events:none、不读不写 S.samples。 */
+const pkCv = $('#cvPickDemo');
+const pkG = pkCv ? pkCv.getContext('2d') : null;
+const PK_CYCLE = 9400;
+const PK_CLICKS = [2100, 3600];
+let pkRaf = 0, pkT0 = 0, pkOn = false;
+
+function pkStart() {
+  if (!pkG || pkOn) return;
+  rdStop(); blkStop();                       // 同一时间只放一个示范
+  pkOn = true; pkCv.classList.add('on');
+  const tip = $('#pickTip'); if (tip) tip.classList.add('on');
+  document.body.classList.add('tut-open');
+  pkT0 = performance.now(); pkRaf = requestAnimationFrame(pkFrame);
+}
+function pkStop() {
+  pkOn = false;
+  if (pkRaf) { cancelAnimationFrame(pkRaf); pkRaf = 0; }
+  if (pkCv) pkCv.classList.remove('on');
+  if (pkG) { pkG.setTransform(1, 0, 0, 1, 0, 0); pkG.clearRect(0, 0, pkCv.width, pkCv.height); }
+  const tip = $('#pickTip'); if (tip) tip.classList.remove('on');
+  document.body.classList.remove('tut-open');
+}
+function pkFrame(now) {
+  pkRaf = 0;
+  if (!pkOn || !pkG) return;
+  const W = Math.max(1, S.cw), H = Math.max(1, S.ch), dpr = S.dpr || 1;
+  if (pkCv.width !== Math.round(W * dpr) || pkCv.height !== Math.round(H * dpr)) {
+    pkCv.width = Math.round(W * dpr); pkCv.height = Math.round(H * dpr);
+    pkCv.style.width = W + 'px'; pkCv.style.height = H + 'px';
+  }
+  const g = pkG;
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, W, H);
+  const t = (now - pkT0) % PK_CYCLE;
+  const fade = Math.min(1, t / 260) * (t > PK_CYCLE - 620 ? Math.max(0, (PK_CYCLE - t) / 620) : 1);
+  g.fillStyle = 'rgba(6,8,12,0.58)'; g.fillRect(0, 0, W, H);
+  const L = rdLayout(W < 560 || H < 520);
+  const f = Math.max(0.42, Math.min(L.narrow ? 1.3 : 1.25, (W - 18) / L.W, (H - 18) / L.H));
+  const ox = (W - L.W * f) / 2, oy = (H - L.H * f) / 2;
+  g.save(); g.translate(ox, oy); g.scale(f, f); g.globalAlpha = fade;
+  pkDraw(g, t, L);
+  g.restore();
+  pkRaf = requestAnimationFrame(pkFrame);
+}
+function pkChip(g, cx, cy, rgb, text, W) {
+  g.font = '600 12px system-ui,"PingFang SC","Microsoft YaHei",sans-serif';
+  const tw = g.measureText(text).width;
+  const w = tw + 44, h = 28;
+  let x = cx + 16, y = cy - 40;
+  if (x + w > W - 8) x = cx - w - 16;
+  if (y < 6) y = cy + 18;
+  demoRoundRect(g, x, y, w, h, 8);
+  g.fillStyle = 'rgba(12,16,22,.92)'; g.fill();
+  g.strokeStyle = 'rgba(120,170,255,.55)'; g.lineWidth = 1; g.stroke();
+  g.beginPath(); g.arc(x + 14, y + h / 2, 7, 0, Math.PI * 2);
+  g.fillStyle = 'rgb(' + rgb.join(',') + ')'; g.fill();
+  g.strokeStyle = 'rgba(255,255,255,.35)'; g.stroke();
+  g.fillStyle = '#dbe8ff'; g.textAlign = 'left'; g.textBaseline = 'middle';
+  g.fillText(text, x + 26, y + h / 2 + 0.5);
+}
+function pkDraw(g, t, L) {
+  // 卡片
+  g.save();
+  g.shadowColor = 'rgba(0,0,0,.55)'; g.shadowBlur = 34; g.shadowOffsetY = 12;
+  demoRoundRect(g, 0, 0, L.W, L.H, 16); g.fillStyle = '#11161e'; g.fill();
+  g.restore();
+  demoRoundRect(g, 0.5, 0.5, L.W - 1, L.H - 1, 16); g.strokeStyle = '#2c3542'; g.lineWidth = 1; g.stroke();
+
+  const px = L.labelX, pw = L.W - L.labelX * 2;
+  const py = L.narrow ? 86 : 96, ph = L.narrow ? 170 : 190;
+
+  // 步骤气泡
+  const cap = t < 1800 ? T('吸色：在照片上点两个颜色', 'Sampling: click two colours on the photo')
+    : t < 3400 ? T('① 点一下完好的漆膜', '① Click a spot of intact coating')
+    : t < 4800 ? T('② 再点一下露底的基材', '② Now click an exposed substrate spot')
+    : T('③ 颜色齐了，点「计算」就出结果', '③ Both colours set — press “Calculate”');
+  const done = t >= 4800;
+  rdPill(g, cap, L.W / 2, py - 38, L.W - 24, done);
+
+  // 假照片：浅色漆膜 + 刀缝 + 一块露底
+  demoRoundRect(g, px, py, pw, ph, 10); g.fillStyle = '#d3cec2'; g.fill();
+  g.strokeStyle = '#8f8a7c'; g.lineWidth = 1; g.stroke();
+  g.save();
+  demoRoundRect(g, px, py, pw, ph, 10); g.clip();
+  g.fillStyle = '#4b4b52';
+  [0.30, 0.64].forEach(fx => g.fillRect(px + pw * fx - 4, py, 8, ph));
+  g.fillRect(px, py + ph * 0.56 - 4, pw, 8);
+  g.fillStyle = '#3b3b44';
+  demoRoundRect(g, px + pw * 0.67, py + ph * 0.60, pw * 0.27, ph * 0.31, 6); g.fill();
+  g.fillStyle = 'rgba(0,0,0,.06)';
+  for (let i = 0; i < 5; i++) g.fillRect(px + pw * (0.06 + i * 0.19), py + 8, pw * 0.10, ph - 16);
+  g.restore();
+
+  const c1 = [px + pw * 0.16, py + ph * 0.30];
+  const c2 = [px + pw * 0.79, py + ph * 0.75];
+  // 点击波纹
+  [[c1, PK_CLICKS[0]], [c2, PK_CLICKS[1]]].forEach(([p, ct]) => {
+    if (t < ct) return;
+    const e = t - ct;
+    if (e < 650) {
+      const u = e / 650;
+      g.beginPath(); g.arc(p[0], p[1], 6 + u * 20, 0, Math.PI * 2);
+      g.strokeStyle = 'rgba(78,161,255,' + (0.85 * (1 - u)).toFixed(3) + ')';
+      g.lineWidth = 2; g.stroke();
+    }
+    g.beginPath(); g.arc(p[0], p[1], 3.6, 0, Math.PI * 2); g.fillStyle = '#4ea1ff'; g.fill();
+  });
+  if (t >= PK_CLICKS[0]) pkChip(g, c1[0], c1[1], [229, 225, 219], T('漆膜 RGB 229,225,219', 'coating RGB 229,225,219'), L.W);
+  if (t >= PK_CLICKS[1]) pkChip(g, c2[0], c2[1], [72, 72, 78], T('基材 RGB 72,72,78', 'substrate RGB 72,72,78'), L.W);
+
+  // 两行色样
+  const sy = py + ph + 34;
+  const rows = [
+    { at: PK_CLICKS[0], rgb: [229, 225, 219], txt: T('漆膜 RGB 229,225,219', 'Coating RGB 229,225,219') },
+    { at: PK_CLICKS[1], rgb: [72, 72, 78], txt: T('基材 RGB 72,72,78', 'Substrate RGB 72,72,78') },
+  ];
+  rows.forEach((r, i) => {
+    if (t < r.at) return;
+    const ry2 = sy + i * 30;
+    demoRoundRect(g, L.labelX, ry2, L.W - L.labelX * 2, 26, 7);
+    g.fillStyle = 'rgba(255,255,255,.05)'; g.fill();
+    g.strokeStyle = '#2c3542'; g.lineWidth = 1; g.stroke();
+    g.beginPath(); g.arc(L.labelX + 15, ry2 + 13, 7, 0, Math.PI * 2);
+    g.fillStyle = 'rgb(' + r.rgb.join(',') + ')'; g.fill();
+    g.strokeStyle = 'rgba(255,255,255,.35)'; g.stroke();
+    g.fillStyle = '#c8d0dd'; g.font = '12px system-ui,"PingFang SC",sans-serif';
+    g.textAlign = 'left'; g.textBaseline = 'middle';
+    g.fillText(r.txt, L.labelX + 28, ry2 + 13.5);
+  });
+
+  // 光标
+  const ca = Math.min(1, Math.max(0, (t - 380) / 260));
+  if (ca > 0.01) {
+    const stops = [[0, px + pw * 0.5, py + ph * 1.05], [2000, c1[0], c1[1]], [3500, c2[0], c2[1]], [PK_CYCLE, c2[0], c2[1]]];
+    let pos = stops[stops.length - 1];
+    for (let i = 0; i < stops.length - 1; i++) {
+      const a = stops[i], b = stops[i + 1];
+      if (t <= b[0]) {
+        const u = rdEase((t - a[0]) / Math.max(1, b[0] - a[0]));
+        pos = { x: a[1] + (b[1] - a[1]) * u, y: a[2] + (b[2] - a[2]) * u };
+        break;
+      }
+    }
+    const press = PK_CLICKS.some(ct => t >= ct - 90 && t < ct + 90);
+    g.save(); g.globalAlpha *= ca;
+    g.translate(pos.x, pos.y);
+    if (press) g.scale(0.86, 0.86);
+    g.beginPath(); g.arc(0, 0, 13, 0, Math.PI * 2);
+    g.fillStyle = 'rgba(78,161,255,' + (press ? 0.28 : 0.16) + ')'; g.fill();
+    g.beginPath();
+    g.moveTo(0, 0); g.lineTo(0, 17); g.lineTo(4.2, 13.4); g.lineTo(7.8, 20.6);
+    g.lineTo(10.8, 19.2); g.lineTo(7.4, 12.2); g.lineTo(13, 11.8); g.closePath();
+    g.fillStyle = '#fff'; g.fill(); g.lineWidth = 1.3; g.strokeStyle = 'rgba(10,14,20,.85)'; g.stroke();
+    g.restore();
+  }
+}
+
+/* ---------------- 块确认示范（专业模式，手动触发，循环） ----------------
+   演示：点一个块号把它排除（误判刀缝），再点一下恢复；说明合计会自动更新。
+   纯合成网格，不读 S.blocks。 */
+const blkCv = $('#cvBlockDemo');
+const blkG = blkCv ? blkCv.getContext('2d') : null;
+const BLK_CYCLE = 10400;
+const BLK_T0 = 2800, BLK_T1 = 5500;          // 排除 / 恢复
+let blkRaf = 0, blkT0 = 0, blkOn = false;
+
+function blkStart() {
+  if (!blkG || blkOn) return;
+  rdStop(); pkStop();
+  blkOn = true; blkCv.classList.add('on');
+  const tip = $('#blockTip'); if (tip) tip.classList.add('on');
+  document.body.classList.add('tut-open');
+  blkT0 = performance.now(); blkRaf = requestAnimationFrame(blkFrame);
+}
+function blkStop() {
+  blkOn = false;
+  if (blkRaf) { cancelAnimationFrame(blkRaf); blkRaf = 0; }
+  if (blkCv) blkCv.classList.remove('on');
+  if (blkG) { blkG.setTransform(1, 0, 0, 1, 0, 0); blkG.clearRect(0, 0, blkCv.width, blkCv.height); }
+  const tip = $('#blockTip'); if (tip) tip.classList.remove('on');
+  document.body.classList.remove('tut-open');
+}
+function blkFrame(now) {
+  blkRaf = 0;
+  if (!blkOn || !blkG) return;
+  const W = Math.max(1, S.cw), H = Math.max(1, S.ch), dpr = S.dpr || 1;
+  if (blkCv.width !== Math.round(W * dpr) || blkCv.height !== Math.round(H * dpr)) {
+    blkCv.width = Math.round(W * dpr); blkCv.height = Math.round(H * dpr);
+    blkCv.style.width = W + 'px'; blkCv.style.height = H + 'px';
+  }
+  const g = blkG;
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, W, H);
+  const t = (now - blkT0) % BLK_CYCLE;
+  const fade = Math.min(1, t / 260) * (t > BLK_CYCLE - 620 ? Math.max(0, (BLK_CYCLE - t) / 620) : 1);
+  g.fillStyle = 'rgba(6,8,12,0.58)'; g.fillRect(0, 0, W, H);
+  const L = rdLayout(W < 560 || H < 520);
+  const f = Math.max(0.42, Math.min(L.narrow ? 1.3 : 1.25, (W - 18) / L.W, (H - 18) / L.H));
+  const ox = (W - L.W * f) / 2, oy = (H - L.H * f) / 2;
+  g.save(); g.translate(ox, oy); g.scale(f, f); g.globalAlpha = fade;
+  blkDraw(g, t, L);
+  g.restore();
+  blkRaf = requestAnimationFrame(blkFrame);
+}
+function blkDraw(g, t, L) {
+  g.save();
+  g.shadowColor = 'rgba(0,0,0,.55)'; g.shadowBlur = 34; g.shadowOffsetY = 12;
+  demoRoundRect(g, 0, 0, L.W, L.H, 16); g.fillStyle = '#11161e'; g.fill();
+  g.restore();
+  demoRoundRect(g, 0.5, 0.5, L.W - 1, L.H - 1, 16); g.strokeStyle = '#2c3542'; g.lineWidth = 1; g.stroke();
+
+  const cols = 6, rows = 4, gap = L.narrow ? 8 : 12;
+  const gx = L.labelX, gw = L.W - L.labelX * 2;
+  const gy = L.narrow ? 92 : 102;
+  const cw = (gw - gap * (cols - 1)) / cols;
+  const ch = L.narrow ? 42 : 54;
+  const bad = new Set([3, 9, 14]);            // 这些块被误判成脱落（红）
+  const target = 9;                            // 演示要排除的就是 9
+  const excluded = t >= BLK_T0 && t < BLK_T1;
+
+  const cap = t < 1800 ? T('块确认：点块号排除误判，再点恢复', 'Block check: click a number to exclude, click again to restore')
+    : t < 4300 ? T('① 点这个块号，把它排除', '① Click this block number to exclude it')
+    : t < 6400 ? T('② 再点一下同一块就恢复', '② Click the same block again to restore it')
+    : T('③ 排除的块不计入脱落率，合计自动更新', '③ Excluded blocks are left out of the result');
+  rdPill(g, cap, L.W / 2, gy - 40, L.W - 24, t >= 6400);
+
+  let targetBox = null;
+  for (let i = 1; i <= cols * rows; i++) {
+    const r = Math.floor((i - 1) / cols), c = (i - 1) % cols;
+    const x = gx + c * (cw + gap), y = gy + r * (ch + gap);
+    const isBad = bad.has(i), isTarget = i === target;
+    const ex = isTarget && excluded;
+    demoRoundRect(g, x, y, cw, ch, 6);
+    if (ex) { g.fillStyle = 'rgba(255,255,255,.03)'; g.fill(); g.strokeStyle = 'rgba(150,160,175,.5)'; }
+    else if (isBad) { g.fillStyle = 'rgba(248,81,73,.16)'; g.fill(); g.strokeStyle = 'rgba(248,81,73,.65)'; }
+    else { g.fillStyle = 'rgba(255,255,255,.04)'; g.fill(); g.strokeStyle = 'rgba(160,170,185,.28)'; }
+    g.lineWidth = 1; g.stroke();
+    if (ex) {                                   // 排除：灰掉 + 一道斜杠
+      g.strokeStyle = 'rgba(180,190,205,.45)'; g.lineWidth = 1.5;
+      g.beginPath(); g.moveTo(x + 8, y + ch - 8); g.lineTo(x + cw - 8, y + 8); g.stroke();
+    }
+    g.fillStyle = ex ? '#5b6675' : (isBad ? '#ffb3ae' : '#8b96a8');
+    g.font = '600 ' + (L.narrow ? 10 : 11) + 'px system-ui,sans-serif';
+    g.textAlign = 'left'; g.textBaseline = 'top';
+    g.fillText(String(i), x + 7, y + 6);
+    if (isTarget) targetBox = [x, y, cw, ch];
+  }
+
+  // 点击波纹 + 提示
+  if (targetBox) {
+    const cx = targetBox[0] + targetBox[2] / 2, cy = targetBox[1] + targetBox[3] / 2;
+    [BLK_T0, BLK_T1].forEach(ct => {
+      if (t < ct) return;
+      const e = t - ct;
+      if (e < 650) {
+        const u = e / 650;
+        g.beginPath(); g.arc(cx, cy, 5 + u * 22, 0, Math.PI * 2);
+        g.strokeStyle = 'rgba(78,161,255,' + (0.85 * (1 - u)).toFixed(3) + ')';
+        g.lineWidth = 2; g.stroke();
+      }
+    });
+    const chipY = gy + rows * (ch + gap) + 2;
+    if (t >= BLK_T0 && t < BLK_T0 + 1200) rdPill(g, T('已排除这块 · 合计已更新', 'Block excluded · total updated'), L.W / 2, chipY, L.W - 24, false);
+    if (t >= BLK_T1 && t < BLK_T1 + 1200) rdPill(g, T('已恢复', 'Restored'), L.W / 2, chipY, L.W - 24, false);
+
+    // 光标
+    const ca = Math.min(1, Math.max(0, (t - 380) / 260));
+    if (ca > 0.01) {
+      const stops = [[0, gx + gw * 0.9, gy + ch * 3.6], [2700, cx, cy], [5300, cx, cy], [BLK_CYCLE, cx, cy]];
+      let pos = stops[stops.length - 1];
+      for (let i = 0; i < stops.length - 1; i++) {
+        const a = stops[i], b = stops[i + 1];
+        if (t <= b[0]) {
+          const u = rdEase((t - a[0]) / Math.max(1, b[0] - a[0]));
+          pos = { x: a[1] + (b[1] - a[1]) * u, y: a[2] + (b[2] - a[2]) * u };
+          break;
+        }
+      }
+      const press = [BLK_T0, BLK_T1].some(ct => t >= ct - 90 && t < ct + 90);
+      g.save(); g.globalAlpha *= ca;
+      g.translate(pos.x, pos.y);
+      if (press) g.scale(0.86, 0.86);
+      g.beginPath(); g.arc(0, 0, 13, 0, Math.PI * 2);
+      g.fillStyle = 'rgba(78,161,255,' + (press ? 0.28 : 0.16) + ')'; g.fill();
+      g.beginPath();
+      g.moveTo(0, 0); g.lineTo(0, 17); g.lineTo(4.2, 13.4); g.lineTo(7.8, 20.6);
+      g.lineTo(10.8, 19.2); g.lineTo(7.4, 12.2); g.lineTo(13, 11.8); g.closePath();
+      g.fillStyle = '#fff'; g.fill(); g.lineWidth = 1.3; g.strokeStyle = 'rgba(10,14,20,.85)'; g.stroke();
+      g.restore();
+    }
+  }
+}
+(function bindPickBlockDemo() {
+  const b1 = $('#btnPickDemo');
+  if (b1) b1.onclick = e => { e.preventDefault(); pkStart(); };
+  const b2 = $('#btnBlockDemo');
+  if (b2) b2.onclick = e => { e.preventDefault(); blkStart(); };
+  const b3 = $('#btnDemoPro');            // 专业模式「选区」：手动放框选示范
+  if (b3) b3.onclick = e => {
+    e.preventDefault();
+    if (!S.img) { setStatus(T('先打开一张图片，再看示范', 'Open an image first, then watch the demo')); return; }
+    demoOnce = false;
+    demoStart(true);
+  };
+  [['#pickTipX', pkStop], ['#blockTipX', blkStop]].forEach(([sel, fn]) => {
+    const x = $(sel); if (x) x.onclick = e => { e.preventDefault(); fn(); };
+  });
+  document.addEventListener('keydown', e => {
+    if ((pkOn || blkOn) && (e.key === 'Escape' || e.key === 'Esc')) {
+      e.preventDefault(); pkStop(); blkStop();
+    }
   });
 })();
 

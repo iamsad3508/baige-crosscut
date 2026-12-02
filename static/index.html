@@ -3,13 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="page-ver" content="3.0.55">
+<meta name="page-ver" content="3.0.56">
 <title>百格分析 — ASTM D3359 / ISO 2409</title>
-<link rel="stylesheet" href="style.css?v=386">
+<link rel="stylesheet" href="style.css?v=387">
 </head>
 <body>
 <div class="topbar">
-  <div class="brand"><span data-i18n="brand.name">百格分析</span><small id="verTag" data-i18n-tip="ver.tip" title="页面版本：跟服务端不一致说明浏览器用了缓存" style="margin-left:6px;opacity:.7">v3.0.55</small></div>
+  <div class="brand"><span data-i18n="brand.name">百格分析</span><small id="verTag" data-i18n-tip="ver.tip" title="页面版本：跟服务端不一致说明浏览器用了缓存" style="margin-left:6px;opacity:.7">v3.0.56</small></div>
   <button id="verNew" class="ghost" hidden style="border-color:#d29922;color:#d29922"></button>
   <button id="btnOpen" data-i18n="btn.open">打开图片</button>
   <input id="fileInput" type="file" accept="image/*,.dng,.DNG,.raw,.cr2,.nef,.arw" hidden>
@@ -79,6 +79,21 @@
         <span class="dsub" data-i18n="rdemo.sub">点 4 下 → 填长度 → 确定 · 不会改动当前标定</span>
         <button class="dx" id="rdemoTipX" type="button" data-i18n-tip="rdemo.close" title="关闭示范（Esc）" aria-label="关闭示范">×</button>
       </div>
+      <!-- 吸色 / 块确认示范：同样手动触发、循环、独立覆盖层 -->
+      <canvas id="cvPickDemo" aria-hidden="true"></canvas>
+      <div class="demotip" id="pickTip">
+        <span class="dping"></span>
+        <span data-i18n="pickdemo.tip">示范：吸色</span>
+        <span class="dsub" data-i18n="pickdemo.sub">点漆膜、再点基材，两个颜色就够</span>
+        <button class="dx" id="pickTipX" type="button" data-i18n-tip="rdemo.close" title="关闭示范（Esc）" aria-label="关闭示范">×</button>
+      </div>
+      <canvas id="cvBlockDemo" aria-hidden="true"></canvas>
+      <div class="demotip" id="blockTip">
+        <span class="dping"></span>
+        <span data-i18n="blockdemo.tip">示范：块确认</span>
+        <span class="dsub" data-i18n="blockdemo.sub">点块号排除误判，再点恢复</span>
+        <button class="dx" id="blockTipX" type="button" data-i18n-tip="rdemo.close" title="关闭示范（Esc）" aria-label="关闭示范">×</button>
+      </div>
       <div class="upwrap hide" id="upWrap">
         <div class="upbox">
           <button class="upx" id="upCancel" data-i18n-tip="up.cancel" title="取消上传" aria-label="取消上传">×</button>
@@ -124,16 +139,14 @@
         <div class="row tight" style="justify-content:space-between">
           <h4 style="margin:0" data-i18n="roi.h">选区</h4>
           <span class="muted" style="font-size:11px;flex:1 1 auto;text-align:right" data-i18n="roi.side">图上拖出划格区，可拖多个</span>
+          <button class="ghost btnmini" id="btnDemoPro" type="button" data-i18n="demo.pro">▶ 看示范</button>
         </div>
         <div class="roilist" id="roiList"><div class="empty" data-i18n="roi.empty">还没有选区：在图上拖出划格区</div></div>
         <div class="row" style="margin-top:8px">
           <button id="btnClearRoi" data-i18n="roi.clear">清空全部</button>
           <span class="muted" id="roiHint" data-i18n="roi.hint">拖动平移 · 拖边角缩放 · 右键删除</span>
         </div>
-        <div class="row" style="margin-top:6px">
-          <button id="btnRulerDemo2" class="ghost btnmini" type="button" data-i18n="rdemo.btn2">▶ 标尺标定示范</button>
-          <span class="muted" data-i18n="rdemo.btn2.sub">钢尺怎么标定，看一遍就会</span>
-        </div>
+
       </div>
 
       <div class="sect" style="display:none" aria-hidden="true">
@@ -159,6 +172,7 @@
         <div class="row tight" style="justify-content:space-between">
           <h4 style="margin:0" data-i18n="pick.h">颜色样本</h4>
           <span class="muted" id="pickSide" style="font-size:11px;flex:1 1 auto;text-align:right" data-i18n="pick.side">点色块可选中，再改它的类型</span>
+          <button class="ghost btnmini adv" id="btnPickDemo" type="button" data-i18n="pickdemo.btn">▶ 看示范</button>
         </div>
         <div class="samples" id="sampleList"><div class="empty" data-i18n="pick.empty">还没有样本：图上点一下完好漆膜，再点一下露底基材</div></div>
         <div class="row tight" id="sampleBtns" style="margin-top:6px">
@@ -269,6 +283,7 @@
         <div class="row tight" style="justify-content:space-between">
           <h4 style="margin:0" data-i18n="annot.h">点块确认</h4>
           <span class="muted" style="font-size:11px;flex:1 1 auto;text-align:right" data-i18n="annot.side">点块号排除误判，再点恢复</span>
+          <button class="ghost btnmini" id="btnBlockDemo" type="button" data-i18n="blockdemo.btn">▶ 看示范</button>
         </div>
         <div class="row tight" style="margin-top:6px">
           <label class="switch" data-i18n-tip="annot.chk.tip" title="勾上：算完自动列块并画块号与轮廓；取消：不显示、不计算">
@@ -311,8 +326,8 @@
     </div>
   </aside>
 </main>
-<script src="i18n.js?v=386"></script>
-<script src="app.js?v=386"></script>
+<script src="i18n.js?v=387"></script>
+<script src="app.js?v=387"></script>
 <!-- 后台在算什么：左下角常驻，带秒数（用户看不到这个就会以为挂掉了）。
      放在提示条上方 52px，别压 #hint（bottom:12px 高 31px）。 -->
 <style>
