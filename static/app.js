@@ -5144,6 +5144,7 @@ function demoStart(force) {
   demoOn = true;
   const tip = $('#demoTip'); if (tip) tip.classList.add('on');
   demoCv.classList.add('on');
+  document.body.classList.add('tut-open');   // 手机：和别的示范一样先收侧栏
   if (!demoRaf) { demoT0 = performance.now(); demoRaf = requestAnimationFrame(demoFrame); }
 }
 function demoPlayOnce() {
@@ -5156,6 +5157,7 @@ function demoStop() {
   if (demoCv) demoCv.classList.remove('on');
   if (demoG) { demoG.setTransform(1, 0, 0, 1, 0, 0); demoG.clearRect(0, 0, demoCv.width, demoCv.height); }
   const tip = $('#demoTip'); if (tip) tip.classList.remove('on');
+  document.body.classList.remove('tut-open');
 }
 function demoSync() { demoStart(false); }
 function demoResumeSoon() {
@@ -5685,18 +5687,23 @@ function ccSample(g, x, y, w, h) {
 }
 
 /* 蚂蚁线框（和真实选区一样会爬） */
-function ccAnts(g, x, y, w, h, t) {
+function ccAnts(g, x, y, w, h, t, ex) {
   g.save();
   g.setLineDash([7, 5]);
   g.lineDashOffset = -(t / 42) % 12;
-  g.lineWidth = 3; g.strokeStyle = 'rgba(0,0,0,.7)'; g.strokeRect(x, y, w, h);
+  g.lineWidth = 3;
+  g.strokeStyle = ex ? 'rgba(110,112,122,.8)' : 'rgba(0,0,0,.72)';
+  g.strokeRect(x, y, w, h);
   g.lineDashOffset = -(t / 42) % 12 + 6;
-  g.lineWidth = 1.3; g.strokeStyle = '#eaf0f8'; g.strokeRect(x, y, w, h);
+  g.lineWidth = 1.3;
+  g.strokeStyle = ex ? 'rgba(200,200,206,.55)' : '#eaf0f8';
+  g.strokeRect(x, y, w, h);
   g.restore();
 }
 
 /* ---------------- 吸色示范（专业模式，手动触发，循环） ----------------
-   点格子里=漆膜，点刀缝里=基材；两个颜色在卡片右侧排成两行。 */
+   点格子里=漆膜，点刀缝里=基材；右侧排成两行色样。
+   数字圈只画在点上方的空白处，不再压在刀缝/蚂蚁线上。 */
 const pkCv = $('#cvPickDemo');
 const pkG = pkCv ? pkCv.getContext('2d') : null;
 const PK_CYCLE = 9400;
@@ -5741,22 +5748,14 @@ function pkFrame(now) {
   g.restore();
   pkRaf = requestAnimationFrame(pkFrame);
 }
-function pkChip(g, cx, cy, rgb, text, W) {
-  g.font = '600 12px system-ui,"PingFang SC","Microsoft YaHei",sans-serif';
-  const tw = g.measureText(text).width;
-  const w = tw + 44, h = 28;
-  let x = cx + 14, y = cy - 42;
-  if (x + w > W - 6) x = cx - w - 14;
-  if (x < 6) x = 6;
-  if (y < 6) y = cy + 16;
-  demoRoundRect(g, x, y, w, h, 8);
-  g.fillStyle = 'rgba(12,16,22,.94)'; g.fill();
-  g.strokeStyle = 'rgba(120,170,255,.6)'; g.lineWidth = 1; g.stroke();
-  g.beginPath(); g.arc(x + 14, y + h / 2, 7, 0, Math.PI * 2);
-  g.fillStyle = 'rgb(' + rgb.join(',') + ')'; g.fill();
-  g.strokeStyle = 'rgba(255,255,255,.45)'; g.stroke();
-  g.fillStyle = '#dbe8ff'; g.textAlign = 'left'; g.textBaseline = 'middle';
-  g.fillText(text, x + 26, y + h / 2 + 0.5);
+/* 步骤小圆：画在点的左上方，避开刀缝 */
+function pkDot(g, x, y, n, done) {
+  g.beginPath(); g.arc(x, y, 8.5, 0, Math.PI * 2);
+  g.fillStyle = done ? 'rgba(63,185,80,.92)' : 'rgba(78,161,255,.95)'; g.fill();
+  g.strokeStyle = 'rgba(255,255,255,.85)'; g.lineWidth = 1.3; g.stroke();
+  g.fillStyle = '#fff'; g.font = '700 11px system-ui,sans-serif';
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillText(n, x, y + 0.5);
 }
 const PK_COAT = [26, 27, 31];
 const PK_SUB = [205, 207, 211];
@@ -5772,61 +5771,59 @@ function pkDraw(g, t, L) {
     : t < 3400 ? T('① 点格子里 = 漆膜', '① Click inside a square = coating')
     : t < 4800 ? T('② 点刀缝里 = 基材', '② Click in a cut seam = substrate')
     : T('③ 两个颜色齐了，点「计算」', '③ Both colours set — press “Calculate”');
-  rdPill(g, cap, L.W / 2, L.narrow ? 24 : 26, L.W - 24, t >= 4800);
+  rdPill(g, cap, L.W / 2, L.narrow ? 22 : 24, L.W - 24, t >= 4800);
 
-  const side = L.narrow ? 300 : 344;
-  const px = L.narrow ? (L.W - side) / 2 : 22;
-  const py = L.narrow ? 44 : 56;
+  const side = L.narrow ? 292 : 322;
+  const px = L.narrow ? (L.W - side) / 2 : 24;
+  const py = L.narrow ? 62 : 70;
   const box = ccSample(g, px, py, side, side);
 
   const c1 = [px + box.cw * 1.5, py + box.ch * 1.5];          // 第一格中心：漆膜
   const c2 = [px + box.cw * 3, py + box.ch * 2.5];            // 第 3 条竖缝：基材
 
-  // 点击波纹
-  [[c1, PK_CLICKS[0]], [c2, PK_CLICKS[1]]].forEach(([p, ct]) => {
+  [[c1, PK_CLICKS[0], '1'], [c2, PK_CLICKS[1], '2']].forEach(([p, ct, n]) => {
     if (t < ct) return;
     const e = t - ct;
     if (e < 700) {
       const u = e / 700;
-      g.beginPath(); g.arc(p[0], p[1], 5 + u * 20, 0, Math.PI * 2);
+      g.beginPath(); g.arc(p[0], p[1], 5 + u * 18, 0, Math.PI * 2);
       g.strokeStyle = 'rgba(78,161,255,' + (0.9 * (1 - u)).toFixed(3) + ')';
       g.lineWidth = 2; g.stroke();
     }
-    g.beginPath(); g.arc(p[0], p[1], 3.4, 0, Math.PI * 2); g.fillStyle = '#4ea1ff'; g.fill();
-    if (t >= ct) {                                             // 常驻小圈，标住“就是这一点”
-      g.beginPath(); g.arc(p[0], p[1], 9, 0, Math.PI * 2);
-      g.strokeStyle = 'rgba(78,161,255,.55)'; g.lineWidth = 1.2; g.stroke();
-    }
+    g.beginPath(); g.arc(p[0], p[1], 3.2, 0, Math.PI * 2); g.fillStyle = '#4ea1ff'; g.fill();
+    g.beginPath(); g.arc(p[0], p[1], 8, 0, Math.PI * 2);
+    g.strokeStyle = 'rgba(78,161,255,.5)'; g.lineWidth = 1.1; g.stroke();
+    pkDot(g, p[0] - 16, p[1] - 16, n, t >= 4800);
   });
-  if (t >= PK_CLICKS[0]) pkChip(g, c1[0], c1[1], PK_COAT, T('漆膜 RGB 26,27,31', 'coating RGB 26,27,31'), L.W);
-  if (t >= PK_CLICKS[1]) pkChip(g, c2[0], c2[1], PK_SUB, T('基材 RGB 205,207,211', 'substrate RGB 205,207,211'), L.W);
 
-  // 右侧 / 下方：两行色样
+  // 右侧 / 下方：两行色样（出现时闪一下，代替浮在样板上的长标签）
   const rows = [
     { at: PK_CLICKS[0], rgb: PK_COAT, name: T('漆膜（格子里）', 'Coating (in a square)') },
     { at: PK_CLICKS[1], rgb: PK_SUB, name: T('基材（刀缝里）', 'Substrate (in a seam)') },
   ];
   const rx = L.narrow ? px : px + side + 22;
   const rw = L.narrow ? side : L.W - rx - 22;
-  const ry0 = L.narrow ? py + side + 18 : py + 8;
+  const ry0 = L.narrow ? py + side + 16 : py + 4;
   rows.forEach((r, i) => {
-    const y = ry0 + i * 34;
+    const y = ry0 + i * 32;
     if (t < r.at) return;
-    demoRoundRect(g, rx, y, rw, 30, 7);
+    const flash = Math.max(0, 1 - (t - r.at) / 600);
+    demoRoundRect(g, rx, y, rw, 28, 7);
     g.fillStyle = 'rgba(255,255,255,.05)'; g.fill();
-    g.strokeStyle = '#2c3542'; g.lineWidth = 1; g.stroke();
-    g.beginPath(); g.arc(rx + 16, y + 15, 8, 0, Math.PI * 2);
+    g.strokeStyle = flash > 0 ? 'rgba(78,161,255,' + (0.35 + 0.6 * flash).toFixed(2) + ')' : '#2c3542';
+    g.lineWidth = flash > 0 ? 1.6 : 1; g.stroke();
+    g.beginPath(); g.arc(rx + 15, y + 14, 7.5, 0, Math.PI * 2);
     g.fillStyle = 'rgb(' + r.rgb.join(',') + ')'; g.fill();
     g.strokeStyle = 'rgba(255,255,255,.4)'; g.stroke();
     g.fillStyle = '#c8d0dd'; g.font = '12px system-ui,"PingFang SC",sans-serif';
     g.textAlign = 'left'; g.textBaseline = 'middle';
-    g.fillText(r.name, rx + 30, y + 15.5);
+    g.fillText(r.name, rx + 29, y + 14.5);
   });
 
   // 光标
   const ca = Math.min(1, Math.max(0, (t - 380) / 260));
   if (ca > 0.01) {
-    const stops = [[0, px + side * 0.62, py + side * 0.92], [2000, c1[0], c1[1]], [3500, c2[0], c2[1]], [PK_CYCLE, c2[0], c2[1]]];
+    const stops = [[0, px + side * 0.64, py + side * 0.94], [2000, c1[0], c1[1]], [3500, c2[0], c2[1]], [PK_CYCLE, c2[0], c2[1]]];
     let pos = { x: c2[0], y: c2[1] };
     for (let i = 0; i < stops.length - 1; i++) {
       const a = stops[i], b = stops[i + 1];
@@ -5851,13 +5848,15 @@ function pkDraw(g, t, L) {
 }
 
 /* ---------------- 块确认示范（专业模式，手动触发，循环） ----------------
-   真实选区（蚂蚁线）+ 编号块；点一个被判“露底”的块 → 立即排除，计数实时变化，再点恢复。 */
+   和真实界面一致：选区是黄框（选中态），**蚂蚁线只圈住露底块**；
+   左上角 R1 标签显示「百分比 + 等级」，排除一块后实时更新。 */
 const blkCv = $('#cvBlockDemo');
 const blkG = blkCv ? blkCv.getContext('2d') : null;
 const BLK_CYCLE = 10400;
 const BLK_T0 = 2800, BLK_T1 = 5500;            // 排除 / 恢复
 const BLK_BAD = [8, 15, 26];                    // 被判“露底”的块（6×6）
 const BLK_TARGET = 15;                          // 示范要排除的就是 15
+const BLK_AREA = { 8: .19, 15: .24, 26: .21 };  // 每块露底面积占该块的比例（示例值，内部自洽）
 let blkRaf = 0, blkT0 = 0, blkOn = false;
 
 function blkStart() {
@@ -5898,6 +5897,27 @@ function blkFrame(now) {
   g.restore();
   blkRaf = requestAnimationFrame(blkFrame);
 }
+/* 选中态的选区框：黑底 + 黄线 + 四角小方块（和 drawRois 一个样子，没有蚂蚁线） */
+function blkRoi(g, x, y, w, h) {
+  g.save();
+  g.lineWidth = 6; g.strokeStyle = 'rgba(0,0,0,.62)'; g.strokeRect(x, y, w, h);
+  g.lineWidth = 2.6; g.strokeStyle = '#ffd400'; g.strokeRect(x, y, w, h);
+  [[x, y], [x + w, y], [x, y + h], [x + w, y + h]].forEach(([hx, hy]) => {
+    g.fillStyle = 'rgba(0,0,0,.75)'; g.fillRect(hx - 4.5, hy - 4.5, 9, 9);
+    g.fillStyle = '#ffd400'; g.fillRect(hx - 3, hy - 3, 6, 6);
+  });
+  g.restore();
+}
+/* 左上角 R 标签：深底灰边 + 等宽字，跟真实界面的 R1 标签一致 */
+function blkLabel(g, x, y, text) {
+  g.font = '600 11px ui-monospace,Menlo,Consolas,monospace';
+  const w = g.measureText(text).width + 12, h = 18;
+  g.fillStyle = 'rgba(12,13,16,.9)'; g.fillRect(x, y, w, h);
+  g.strokeStyle = '#7a7a7a'; g.lineWidth = 1; g.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+  g.fillStyle = '#e8e8ea'; g.textAlign = 'left'; g.textBaseline = 'middle';
+  g.fillText(text, x + 6, y + h / 2 + 0.5);
+  return w;
+}
 function blkDraw(g, t, L) {
   g.save();
   g.shadowColor = 'rgba(0,0,0,.55)'; g.shadowBlur = 34; g.shadowOffsetY = 12;
@@ -5907,21 +5927,25 @@ function blkDraw(g, t, L) {
 
   const excluded = t >= BLK_T0 && t < BLK_T1;
   const badLeft = BLK_BAD.length - (excluded ? 1 : 0);
+  const pctNow = (BLK_AREA[8] + (excluded ? 0 : BLK_AREA[15]) + BLK_AREA[26]) / (CC_N * CC_N) * 100;
 
   const cap = t < 1800 ? T('块确认：点块号排除误判，再点恢复', 'Block check: click a number to exclude, click again to restore')
     : t < 4300 ? T('① 点这块的编号，把它排除', '① Click this block number to exclude it')
     : t < 6400 ? T('② 再点一下同一块就恢复', '② Click the same block again to restore it')
     : T('③ 排除的块不计入脱落率，合计自动更新', '③ Excluded blocks drop out of the result');
-  rdPill(g, cap, L.W / 2, L.narrow ? 24 : 26, L.W - 24, t >= 6400);
+  rdPill(g, cap, L.W / 2, L.narrow ? 20 : 24, L.W - 24, t >= 6400);
 
-  const side = L.narrow ? 300 : 340;
-  const px = L.narrow ? (L.W - side) / 2 : 22;
-  const py = L.narrow ? 44 : 56;
+  const side = L.narrow ? 290 : 318;
+  const px = L.narrow ? (L.W - side) / 2 : 24;
+  const py = L.narrow ? 64 : 72;
   const box = ccSample(g, px, py, side, side);
-  // 真实选区框：蚂蚁线（贴着刀缝外沿）
-  ccAnts(g, box.x - 5, box.y - 5, box.w + 10, box.h + 10, t);
 
-  // 块号 + 露底块
+  // 选区（黄框，选中态）
+  blkRoi(g, box.x - 6, box.y - 6, box.w + 12, box.h + 12);
+  // 左上角实时标签
+  blkLabel(g, box.x, box.y - 26, 'R1  ' + pctNow.toFixed(2) + '%  4B');
+
+  // 露底块：红底 + 蚂蚁线圈住这一块（不再是圈整张图）
   let targetBox = null;
   for (let r = 0; r < CC_N; r++) {
     for (let c = 0; c < CC_N; c++) {
@@ -5929,49 +5953,55 @@ function blkDraw(g, t, L) {
       if (!BLK_BAD.includes(n)) continue;
       const x = box.x + c * box.cw, y = box.y + r * box.ch;
       const isTarget = n === BLK_TARGET, ex = isTarget && excluded;
+      const ix = x + 2, iy = y + 2, iw = box.cw - 4, ih = box.ch - 4;
       if (!ex) {
-        demoRoundRect(g, x + 1, y + 1, box.cw - 2, box.ch - 2, 4);
-        g.fillStyle = 'rgba(248,81,73,.28)'; g.fill();
-        g.strokeStyle = 'rgba(248,81,73,.95)'; g.lineWidth = 1.6; g.stroke();
+        g.fillStyle = 'rgba(248,81,73,.20)'; g.fillRect(ix, iy, iw, ih);
       }
-      // 编号标签
-      const tw = 15, th = 13;
-      demoRoundRect(g, x + 3, y + 3, tw, th, 3);
-      g.fillStyle = ex ? 'rgba(90,98,112,.9)' : 'rgba(214,52,44,.95)'; g.fill();
-      g.fillStyle = '#fff'; g.font = '600 9px system-ui,sans-serif';
+      ccAnts(g, ix, iy, iw, ih, t, ex);
+      // 块号：居中，白字黑边（和真实界面一样）
+      g.font = '600 11px ui-monospace,Menlo,Consolas,monospace';
       g.textAlign = 'center'; g.textBaseline = 'middle';
-      g.fillText(String(n), x + 3 + tw / 2, y + 3 + th / 2 + 0.5);
+      const s = String(n);
+      g.lineWidth = 3; g.strokeStyle = 'rgba(0,0,0,.78)';
+      g.strokeText(s, ix + iw / 2, iy + ih / 2 + 0.5);
+      g.fillStyle = ex ? 'rgba(200,202,210,.95)' : '#fff';
+      g.fillText(s, ix + iw / 2, iy + ih / 2 + 0.5);
       if (ex) {
-        g.save(); g.setLineDash([4, 3]); g.strokeStyle = 'rgba(160,170,185,.75)'; g.lineWidth = 1.2;
-        g.strokeRect(x + 1, y + 1, box.cw - 2, box.ch - 2); g.restore();
-        g.strokeStyle = 'rgba(180,190,205,.5)'; g.lineWidth = 1.4;
-        g.beginPath(); g.moveTo(x + 6, y + box.ch - 6); g.lineTo(x + box.cw - 6, y + 6); g.stroke();
+        g.beginPath();
+        g.moveTo(ix + iw / 2 - 11, iy + ih / 2 + 9); g.lineTo(ix + iw / 2 + 11, iy + ih / 2 + 9);
+        g.lineWidth = 1.2; g.strokeStyle = 'rgba(200,202,210,.8)'; g.stroke();
       }
-      if (isTarget) targetBox = { x: x, y: y, w: box.cw, h: box.ch };
+      if (isTarget) targetBox = { x: ix, y: iy, w: iw, h: ih };
     }
   }
 
-  // 右侧 / 下方：实时计数（这就是“点一下会发生什么”）
-  const rx = L.narrow ? px : px + side + 22;
+  // 右侧 / 下方：实时计数
+  const rx = L.narrow ? px : px + side + 24;
   const rw = L.narrow ? side : L.W - rx - 22;
-  const ry = L.narrow ? py + side + 14 : py + 4;
-  const flash = excluded && t < BLK_T0 + 700 ? 1 + (1 - (t - BLK_T0) / 700) * 0.25 : 1;
+  const ry = L.narrow ? py + side + 18 : py + 2;
+  const flash = excluded && t < BLK_T0 + 700 ? 1 + (1 - (t - BLK_T0) / 700) * 0.22 : 1;
   g.save();
   g.translate(rx, ry);
   g.scale(flash, flash);
   g.textAlign = 'left'; g.textBaseline = 'alphabetic';
   g.fillStyle = badLeft ? '#f85149' : '#3fb950';
   g.font = '700 26px system-ui,sans-serif';
-  g.fillText(T('露底 ', 'Exposed ') + badLeft + T(' 块', ''), 0, 30);
+  g.fillText(T('露底 ', 'Exposed ') + badLeft + T(' 块', ''), 0, 28);
   g.fillStyle = '#8b96a8'; g.font = '12px system-ui,sans-serif';
   g.fillText(excluded ? T('已排除 1 块 · 合计已更新', '1 block excluded · total updated')
-    : T('共 ' + BLK_BAD.length + ' 块露底', BLK_BAD.length + ' exposed blocks'), 0, 52);
-  g.fillStyle = 'rgba(200,208,221,.75)'; g.font = '11.5px system-ui,sans-serif';
-  g.fillText(T('点红色编号排除刀缝误判', 'Click a red number to exclude it'), 0, 76);
-  g.fillText(T('再点一下同一块就恢复', 'Click it again to restore'), 0, 94);
+    : T('共 ' + BLK_BAD.length + ' 块露底', BLK_BAD.length + ' exposed blocks'), 0, 50);
+  g.fillStyle = 'rgba(200,208,221,.75)';
+  if (L.narrow) {
+    g.font = '11px system-ui,sans-serif';
+    g.fillText(T('点红色编号排除 · 再点恢复', 'Click a red number to exclude; click again to restore'), 0, 72);
+  } else {
+    g.font = '11.5px system-ui,sans-serif';
+    g.fillText(T('点红色编号排除刀缝误判', 'Click a red number to exclude it'), 0, 74);
+    g.fillText(T('再点一下同一块就恢复', 'Click it again to restore'), 0, 92);
+  }
   g.restore();
 
-  // 点击波纹（在块 15 上）
+  // 点击波纹 + 光标
   if (targetBox) {
     const cx = targetBox.x + targetBox.w / 2, cy = targetBox.y + targetBox.h / 2;
     [BLK_T0, BLK_T1].forEach(ct => {
@@ -5979,15 +6009,14 @@ function blkDraw(g, t, L) {
       const e = t - ct;
       if (e < 700) {
         const u = e / 700;
-        g.beginPath(); g.arc(cx, cy, 5 + u * 22, 0, Math.PI * 2);
+        g.beginPath(); g.arc(cx, cy, 5 + u * 20, 0, Math.PI * 2);
         g.strokeStyle = 'rgba(78,161,255,' + (0.9 * (1 - u)).toFixed(3) + ')';
         g.lineWidth = 2; g.stroke();
       }
     });
-
     const ca = Math.min(1, Math.max(0, (t - 380) / 260));
     if (ca > 0.01) {
-      const stops = [[0, px + side * 0.9, py + side * 0.95], [2700, cx, cy], [5300, cx, cy], [BLK_CYCLE, cx, cy]];
+      const stops = [[0, px + side * 0.92, py + side * 0.96], [2700, cx, cy], [5300, cx, cy], [BLK_CYCLE, cx, cy]];
       let pos = { x: cx, y: cy };
       for (let i = 0; i < stops.length - 1; i++) {
         const a = stops[i], b = stops[i + 1];
