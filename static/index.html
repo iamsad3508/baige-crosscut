@@ -3,13 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="page-ver" content="3.0.54">
+<meta name="page-ver" content="3.0.55">
 <title>百格分析 — ASTM D3359 / ISO 2409</title>
-<link rel="stylesheet" href="style.css?v=385">
+<link rel="stylesheet" href="style.css?v=386">
 </head>
 <body>
 <div class="topbar">
-  <div class="brand"><span data-i18n="brand.name">百格分析</span><small id="verTag" data-i18n-tip="ver.tip" title="页面版本：跟服务端不一致说明浏览器用了缓存" style="margin-left:6px;opacity:.7">v3.0.54</small></div>
+  <div class="brand"><span data-i18n="brand.name">百格分析</span><small id="verTag" data-i18n-tip="ver.tip" title="页面版本：跟服务端不一致说明浏览器用了缓存" style="margin-left:6px;opacity:.7">v3.0.55</small></div>
   <button id="verNew" class="ghost" hidden style="border-color:#d29922;color:#d29922"></button>
   <button id="btnOpen" data-i18n="btn.open">打开图片</button>
   <input id="fileInput" type="file" accept="image/*,.dng,.DNG,.raw,.cr2,.nef,.arw" hidden>
@@ -70,10 +70,15 @@
         <span class="dsub" data-i18n="demo.sub">颜色自动识别，不用点颜色</span>
         <button class="dx" id="demoTipX" type="button" data-i18n-tip="demo.close" title="关掉示范" aria-label="关掉示范">×</button>
       </div>
-      <!-- 标尺标定示范：手动触发，演示“点刻度两端 → 填长度 → 确定”。
+      <!-- 标尺标定示范：手动触发、循环播放，演示“点刻度两端 → 填长度 → 确定”。
            同样是独立覆盖层，只负责教，不读写 S.calib / 不模拟真实点击。 -->
       <canvas id="cvRuleDemo" aria-hidden="true"></canvas>
-      <button class="rdx" id="rdemoX" type="button" data-i18n-tip="rdemo.close" title="关闭示范（Esc）" aria-label="关闭示范">×</button>
+      <div class="demotip" id="rdemoTip">
+        <span class="dping"></span>
+        <span data-i18n="rdemo.tip">示范：标尺标定</span>
+        <span class="dsub" data-i18n="rdemo.sub">点 4 下 → 填长度 → 确定 · 不会改动当前标定</span>
+        <button class="dx" id="rdemoTipX" type="button" data-i18n-tip="rdemo.close" title="关闭示范（Esc）" aria-label="关闭示范">×</button>
+      </div>
       <div class="upwrap hide" id="upWrap">
         <div class="upbox">
           <button class="upx" id="upCancel" data-i18n-tip="up.cancel" title="取消上传" aria-label="取消上传">×</button>
@@ -124,6 +129,10 @@
         <div class="row" style="margin-top:8px">
           <button id="btnClearRoi" data-i18n="roi.clear">清空全部</button>
           <span class="muted" id="roiHint" data-i18n="roi.hint">拖动平移 · 拖边角缩放 · 右键删除</span>
+        </div>
+        <div class="row" style="margin-top:6px">
+          <button id="btnRulerDemo2" class="ghost btnmini" type="button" data-i18n="rdemo.btn2">▶ 标尺标定示范</button>
+          <span class="muted" data-i18n="rdemo.btn2.sub">钢尺怎么标定，看一遍就会</span>
         </div>
       </div>
 
@@ -302,8 +311,8 @@
     </div>
   </aside>
 </main>
-<script src="i18n.js?v=385"></script>
-<script src="app.js?v=385"></script>
+<script src="i18n.js?v=386"></script>
+<script src="app.js?v=386"></script>
 <!-- 后台在算什么：左下角常驻，带秒数（用户看不到这个就会以为挂掉了）。
      放在提示条上方 52px，别压 #hint（bottom:12px 高 31px）。 -->
 <style>

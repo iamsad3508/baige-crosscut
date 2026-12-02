@@ -5304,14 +5304,15 @@ function demoFrame(now) {
   };
 })();
 
-/* ---------------- 标尺标定示范（手动触发） ----------------
+/* ---------------- 标尺标定示范（手动触发，循环播放） ----------------
    完整演示：对刻度线点 4 下（每条线两端）→ 填实际长度 → 按「确定」。
    全部画在 #cvRuleDemo 覆盖层上，不读也不写 S.calib / S.calibPts，不模拟真实点击。
-   播完自动收，也能用 × / Esc 提前关。
+   跟框选示范同一套风格：顶部一个提示气泡（#rdemoTip，带 ×）+ 画布上一个步骤气泡；
+   循环播放，只有 × / Esc 才关。
    版式两套：宽屏横版 780×440；窄屏竖版 360×460（手机屏幕窄，横版字号会小到看不清）。 */
 let rdRaf = 0, rdT0 = 0, rdOn = false;
-const RD_CLICKS = [800, 1300, 2100, 2600];
-const RD_END = 7600;
+const RD_CLICKS = [800, 1300, 2100, 2600];     // 四次点击时刻（ms）
+const RD_CYCLE = 8200;                          // 一轮的时长，循环播放
 const rdCv = $('#cvRuleDemo');
 const rdG = rdCv ? rdCv.getContext('2d') : null;
 
@@ -5320,26 +5321,22 @@ function rdUnit() { const u = $('#calibUnit'); return (u && u.value === 'mm') ? 
 function rdLayout(narrow) {
   if (narrow) return {
     W: 360, H: 460, narrow: true,
-    rx: 20, rw: 320, ry: 112, rh: 76, cm: 32,
-    titleY: 24, capY: 48, capW: 328, capLH: 17, capLines: 2,
-    escX: 246, dotsX: 258, dotsGap: 16, dotsY: 24,
+    rx: 20, rw: 320, ry: 108, rh: 76, cm: 32,
     labelX: 20, inX: 96, inW: 60, unitX: 162, unitW: 46, btnX: 214, btnW: 112,
-    fy: 262, fh: 34, footY: 436,
+    fy: 258, fh: 34,
   };
   return {
     W: 780, H: 440, narrow: false,
-    rx: 40, rw: 700, ry: 118, rh: 86, cm: 70,
-    titleY: 28, capY: 60, capW: 732, capLH: 18, capLines: 2,
-    escX: 640, dotsX: 668, dotsGap: 18, dotsY: 28,
+    rx: 40, rw: 700, ry: 112, rh: 86, cm: 70,
     labelX: 40, inX: 150, inW: 80, unitX: 238, unitW: 64, btnX: 320, btnW: 110,
-    fy: 330, fh: 36, footY: 418,
+    fy: 322, fh: 36,
   };
 }
 function rdStart() {
   if (!rdG || rdOn) return;
   rdOn = true;
   rdCv.classList.add('on');
-  const x = $('#rdemoX'); if (x) x.classList.add('on');
+  const tip = $('#rdemoTip'); if (tip) tip.classList.add('on');
   document.body.classList.add('ruler-demo');   // 手机上先把参数面板收起来，给示范腾地方
   rdT0 = performance.now();
   rdRaf = requestAnimationFrame(rdFrame);
@@ -5349,19 +5346,18 @@ function rdStop() {
   if (rdRaf) { cancelAnimationFrame(rdRaf); rdRaf = 0; }
   if (rdCv) rdCv.classList.remove('on');
   if (rdG) { rdG.setTransform(1, 0, 0, 1, 0, 0); rdG.clearRect(0, 0, rdCv.width, rdCv.height); }
-  const x = $('#rdemoX'); if (x) x.classList.remove('on');
+  const tip = $('#rdemoTip'); if (tip) tip.classList.remove('on');
   document.body.classList.remove('ruler-demo');
 }
-/* 光标轨迹：到达时刻略早于点击时刻，看起来才像“先到位再按” */
+/* 光标轨迹：到达时刻略早于点击时刻；点完第 4 下直接去输入框（不再绕到旁边） */
 function rdCursorAt(L, t) {
   const AX = L.rx + L.cm, BX = L.rx + L.cm * 6;
   const inC = [L.inX + L.inW / 2, L.fy + L.fh / 2];
   const btnC = [L.btnX + L.btnW / 2, L.fy + L.fh / 2];
   const stops = [
-    [0, L.W * 0.34, L.H * 0.34], [700, AX, L.ry + 3], [1200, AX, L.ry + 27],
+    [0, L.W * 0.34, L.H * 0.30], [700, AX, L.ry + 3], [1200, AX, L.ry + 27],
     [2000, BX, L.ry + 3], [2500, BX, L.ry + 27],
-    [2950, BX + 34, L.ry + L.rh + 26],      // 四个点都点完，光标先挪开一点
-    [3500, inC[0], inC[1]], [4400, inC[0], inC[1]], [4950, btnC[0], btnC[1]], [RD_END, btnC[0], btnC[1]],
+    [3100, inC[0], inC[1]], [4300, inC[0], inC[1]], [4800, btnC[0], btnC[1]], [RD_CYCLE, btnC[0], btnC[1]],
   ];
   for (let i = 0; i < stops.length - 1; i++) {
     const a = stops[i], b = stops[i + 1];
@@ -5374,18 +5370,13 @@ function rdCursorAt(L, t) {
   return { x: l[1], y: l[2] };
 }
 function rdCaption(t) {
-  if (t < 500) return T('用一把钢尺压在样品旁边一起拍进来，下面演示标定：',
-    'Include a steel ruler in the photo, next to the sample. The demo below walks through it:');
-  if (t < 1800) return T('① 点第一条刻度线的两端（同一条线，点上下两头）',
-    '① Click both ends of the first graduation line');
-  if (t < 3000) return T('② 再点第二条刻度线的两端（比如 1 cm 和 6 cm）',
-    '② Click both ends of a second graduation line (say 1 cm and 6 cm)');
-  if (t < 4300) return T('③ 填上这两条刻度之间的实际长度',
-    '③ Enter the real distance between those two lines');
-  if (t < 5200) return T('④ 点「确定」，标定完成',
-    '④ Press “Confirm” — calibration done');
-  return T('✓ 标定完成：之后在图上量刀缝，就会换算成毫米',
-    '✓ Calibrated: seam widths measured on the photo become millimetres');
+  if (t < 500) return T('把钢尺压在样品旁边，一起拍进画面', 'Put a steel ruler next to the sample in the same photo');
+  if (t < 1800) return T('① 点第一条刻度线的两端', '① Click both ends of the first graduation line');
+  if (t < 2700) return T('② 再点另一条刻度线的两端（如 1 cm、6 cm）',
+    '② Click both ends of a second line (say 1 cm and 6 cm)');
+  if (t < 4300) return T('③ 填上两条刻度之间的实际长度', '③ Enter the real distance between the two lines');
+  if (t < 5200) return T('④ 点「确定」，标定完成', '④ Press “Confirm” — calibration done');
+  return T('✓ 标定完成：量刀缝就会换算成毫米', '✓ Calibrated: seam widths become millimetres');
 }
 function rdFrame(now) {
   rdRaf = 0;
@@ -5398,10 +5389,11 @@ function rdFrame(now) {
   const g = rdG;
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
   g.clearRect(0, 0, W, H);
-  const t = now - rdT0;
-  if (t > RD_END) { rdStop(); return; }
-  const fade = Math.min(1, t / 260) * (t > RD_END - 520 ? Math.max(0, (RD_END - t) / 520) : 1);
-  g.fillStyle = 'rgba(6,8,12,' + (0.58 * fade).toFixed(3) + ')';
+  const el = now - rdT0;
+  const t = el % RD_CYCLE;                      // 循环：每轮开头重新演
+  const fade = Math.min(1, t / 260) * (t > RD_CYCLE - 620 ? Math.max(0, (RD_CYCLE - t) / 620) : 1);
+  // 压暗整块画布（循环期间保持不变，避免整屏闪）
+  g.fillStyle = 'rgba(6,8,12,0.58)';
   g.fillRect(0, 0, W, H);
   const L = rdLayout(W < 560 || H < 520);
   const f = Math.max(0.42, Math.min(L.narrow ? 1.3 : 1.25, (W - 18) / L.W, (H - 18) / L.H));
@@ -5413,10 +5405,29 @@ function rdFrame(now) {
   g.restore();
   rdRaf = requestAnimationFrame(rdFrame);
 }
+/* 步骤气泡：跟框选示范里那个贴在框上的黑胶囊同一套样子 */
+function rdPill(g, text, cx, y, maxW, done) {
+  let size = 13;
+  g.font = '600 ' + size + 'px system-ui,"PingFang SC","Microsoft YaHei",sans-serif';
+  let t = text;
+  while (g.measureText(t).width + 22 > maxW && size > 11) {
+    size -= 1; g.font = '600 ' + size + 'px system-ui,"PingFang SC","Microsoft YaHei",sans-serif';
+  }
+  while (g.measureText(t).width + 22 > maxW && t.length > 6) t = t.slice(0, -2) + '…';
+  const bw = Math.min(maxW, g.measureText(t).width + 22), bh = 28;
+  const x = Math.max(6, cx - bw / 2);
+  demoRoundRect(g, x, y, bw, bh, 8);
+  g.fillStyle = 'rgba(12,16,22,.9)'; g.fill();
+  g.strokeStyle = done ? 'rgba(99,213,138,.65)' : 'rgba(120,170,255,.55)';
+  g.lineWidth = 1; g.stroke();
+  g.fillStyle = done ? '#8fe6ad' : '#dbe8ff'; g.textAlign = 'left'; g.textBaseline = 'middle';
+  g.fillText(t, x + 11, y + bh / 2 + 0.5);
+}
 function rdDraw(g, t, L) {
   const ry = L.ry, rh = L.rh, rx = L.rx, rw = L.rw, cm = L.cm;
   const AX = rx + cm * 1, BX = rx + cm * 6;     // 两条示范刻度线：1 cm / 6 cm
   const unit = rdUnit();
+  const done = t >= 5200;
 
   // 卡片
   g.save();
@@ -5425,32 +5436,10 @@ function rdDraw(g, t, L) {
   g.restore();
   demoRoundRect(g, 0.5, 0.5, L.W - 1, L.H - 1, 16); g.strokeStyle = '#2c3542'; g.lineWidth = 1; g.stroke();
 
-  // 标题 + 关闭提示
-  g.textAlign = 'left'; g.textBaseline = 'middle';
-  g.font = '700 ' + (L.narrow ? 14 : 15) + 'px system-ui,"PingFang SC","Microsoft YaHei",sans-serif';
-  g.fillStyle = '#e7eef9';
-  g.fillText(T('标尺标定 · 示范', 'Ruler calibration · demo'), L.labelX, L.titleY);
-  g.font = '11px system-ui,"PingFang SC","Microsoft YaHei",sans-serif';
-  g.fillStyle = '#6f7c90'; g.textAlign = 'right';
-  g.fillText(T('Esc 关闭', 'Esc to close'), L.escX, L.titleY);
-
-  // 步骤圆点
-  const step = t < 500 ? 0 : t < 1800 ? 1 : t < 3000 ? 2 : t < 4300 ? 3 : 4;
-  for (let i = 0; i < 4; i++) {
-    const cx = L.dotsX + i * L.dotsGap;
-    if (i === step - 1) {
-      g.beginPath(); g.arc(cx, L.dotsY, 8, 0, Math.PI * 2);
-      g.fillStyle = 'rgba(78,161,255,.18)'; g.fill();
-    }
-    g.beginPath(); g.arc(cx, L.dotsY, 4.5, 0, Math.PI * 2);
-    g.fillStyle = (i < step) ? '#4ea1ff' : '#2b3340'; g.fill();
-  }
-
-  // 说明文字
-  g.textAlign = 'left'; g.textBaseline = 'middle';
-  g.font = '13px system-ui,"PingFang SC","Microsoft YaHei",sans-serif';
-  g.fillStyle = t >= 5200 ? '#63d58a' : '#cbd6e6';
-  rdWrapText(g, rdCaption(t), L.labelX, L.capY, L.capW, L.capLH, 2);
+  // 步骤气泡：① ② 在尺子上面，③ ④ 在输入行上面
+  const cap = rdCaption(t);
+  if (t < 2700) rdPill(g, cap, rx + rw / 2, ry - 38, L.W - 24, false);
+  else rdPill(g, cap, (L.labelX + L.btnX + L.btnW) / 2, L.fy - 34, L.W - 24, done);
 
   // 尺子
   const wipe = Math.min(1, Math.max(0, (t - 120) / 420));
@@ -5485,7 +5474,7 @@ function rdDraw(g, t, L) {
   for (let i = 0; i <= 10; i++) g.fillText(String(i), rx + i * cm, ry + (L.narrow ? 33 : 36));
   g.restore();
 
-  // 四次点击：波纹 + 编号
+  // 四次点击：只画 4 个点（不画长竖线），落在刻度线的上下两端
   const pts = [[AX, ry + 3], [AX, ry + 27], [BX, ry + 3], [BX, ry + 27]];
   pts.forEach(([x, y], i) => {
     const ct = RD_CLICKS[i];
@@ -5506,9 +5495,9 @@ function rdDraw(g, t, L) {
     g.fillText(String(i + 1), bx, by + 0.5);
   });
 
-  // 长度括号（第三条说明起出现）
-  if (t >= 3030) {
-    const a = Math.min(1, (t - 3030) / 220);
+  // 长度括号：第 4 个点之后、光标已经离开尺子时出现
+  if (t >= 2800) {
+    const a = Math.min(1, (t - 2800) / 220);
     const by = ry + rh + 16;
     g.save(); g.globalAlpha *= a;
     g.strokeStyle = '#8fb6ef'; g.lineWidth = 1.4;
@@ -5535,14 +5524,14 @@ function rdDraw(g, t, L) {
   const inC = L.inX + L.inW / 2;
   demoRoundRect(g, L.inX, fy, L.inW, fh, 8);
   g.fillStyle = '#0b0f15'; g.fill();
-  g.strokeStyle = (t >= 3600 && t < 5000) ? '#4ea1ff' : '#39445a';
-  g.lineWidth = (t >= 3600 && t < 5000) ? 1.8 : 1; g.stroke();
-  const typed = t >= 3900;
+  g.strokeStyle = (t >= 2900 && t < 4700) ? '#4ea1ff' : '#39445a';
+  g.lineWidth = (t >= 2900 && t < 4700) ? 1.8 : 1; g.stroke();
+  const typed = t >= 3300;
   g.font = '600 14px system-ui,sans-serif';
   g.fillStyle = typed ? '#e7eef9' : '#4b5668';
   g.textAlign = 'center';
   g.fillText(typed ? '5' : '—', inC, fy + fh / 2 + 1);
-  if (typed && t < 5000 && (Math.floor(t / 480) % 2) === 0) {
+  if (typed && t < 4700 && (Math.floor(t / 480) % 2) === 0) {
     g.fillStyle = '#4ea1ff'; g.fillRect(inC + 7, fy + 9, 1.6, fh - 18);
   }
   // 单位
@@ -5552,17 +5541,17 @@ function rdDraw(g, t, L) {
   g.fillStyle = '#c8d0dd'; g.font = '12px system-ui,sans-serif'; g.textAlign = 'center';
   g.fillText(unit + '  ▾', uC, fy + fh / 2 + 1);
   // 确定按钮
-  const pressed = (t >= 5000 && t < 5130);
-  const done = t >= 5130;
+  const pressed = (t >= 4700 && t < 4830);
+  const btnDone = t >= 4830;
   const bC = L.btnX + L.btnW / 2;
   g.save();
   if (pressed) { g.translate(bC, fy + fh / 2); g.scale(0.96, 0.96); g.translate(-bC, -(fy + fh / 2)); }
   demoRoundRect(g, L.btnX, fy, L.btnW, fh, 8);
-  g.fillStyle = done ? '#1f7a3d' : '#2563eb'; g.fill();
+  g.fillStyle = btnDone ? '#1f7a3d' : '#2563eb'; g.fill();
   if (pressed) { g.strokeStyle = 'rgba(255,255,255,.7)'; g.lineWidth = 2; g.stroke(); }
   g.fillStyle = '#fff'; g.font = '600 12.5px system-ui,"PingFang SC",sans-serif';
   g.textAlign = 'center'; g.textBaseline = 'middle';
-  g.fillText(done ? T('已确定', 'Confirmed') : T('确定', 'Confirm'), bC, fy + fh / 2 + 0.5);
+  g.fillText(btnDone ? T('已确定', 'Confirmed') : T('确定', 'Confirm'), bC, fy + fh / 2 + 0.5);
   g.restore();
 
   // 光标
@@ -5583,31 +5572,13 @@ function rdDraw(g, t, L) {
     g.lineWidth = 1.3; g.strokeStyle = 'rgba(10,14,20,.85)'; g.stroke();
     g.restore();
   }
-
-  // 页脚：说明这是示范，不改当前状态
-  g.font = (L.narrow ? 10 : 10.5) + 'px system-ui,"PingFang SC","Microsoft YaHei",sans-serif';
-  g.fillStyle = '#6f7c90'; g.textAlign = 'left'; g.textBaseline = 'middle';
-  g.fillText(T('这是示范，不会改动你当前的标定。', 'This is a demo — your current calibration is untouched.'),
-    L.labelX, L.footY);
 }
-function rdWrapText(g, text, x, y, maxW, lh, maxLines) {
-  const max = maxLines || 2;
-  const chars = String(text).split('');
-  let line = '', yy = y, lines = 0;
-  for (const ch of chars) {
-    const test = line + ch;
-    if (g.measureText(test).width > maxW && line) {
-      if (lines === max - 1) { line += '…'; break; }   // 最后一行截断
-      g.fillText(line, x, yy); line = ch; yy += lh; lines++;
-    } else line = test;
-  }
-  if (line) g.fillText(line, x, yy);
-}
-
 (function bindRuleDemo() {
-  const b = $('#btnRulerDemo');
-  if (b) b.onclick = e => { e.preventDefault(); rdStart(); };
-  const x = $('#rdemoX');
+  ['#btnRulerDemo', '#btnRulerDemo2'].forEach(sel => {
+    const b = $(sel);
+    if (b) b.onclick = e => { e.preventDefault(); rdStart(); };
+  });
+  const x = $('#rdemoTipX');
   if (x) x.onclick = e => { e.preventDefault(); rdStop(); };
   document.addEventListener('keydown', e => {
     if (rdOn && (e.key === 'Escape' || e.key === 'Esc')) { e.preventDefault(); rdStop(); }

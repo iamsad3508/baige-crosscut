@@ -149,7 +149,11 @@
     'demo.again': '▶ 看一遍框选示范',
     'demo.again.sub': '颜色是自动取的，不用点颜色',
     'rdemo.btn': '▶ 看示范',
-    'rdemo.close': '关闭示范（Esc）'
+    'rdemo.close': '关闭示范（Esc）',
+    'rdemo.tip': '示范：标尺标定',
+    'rdemo.sub': '点 4 下 → 填长度 → 确定 · 不会改动当前标定',
+    'rdemo.btn2': '▶ 标尺标定示范',
+    'rdemo.btn2.sub': '钢尺怎么标定，看一遍就会'
   };
 
   var EN = {
@@ -173,6 +177,10 @@
     'demo.again.sub': 'Colours are automatic — no need to tap them',
     'rdemo.btn': '▶ Demo',
     'rdemo.close': 'Close demo (Esc)',
+    'rdemo.tip': 'Demo: ruler calibration',
+    'rdemo.sub': '4 clicks → enter length → confirm · your calibration is untouched',
+    'rdemo.btn2': '▶ Ruler calibration demo',
+    'rdemo.btn2.sub': 'See how a steel ruler is calibrated',
     'btn.open': 'Open image',
     'btn.calc': '▶ Calculate',
     'btn.report': 'Export report',
