@@ -5207,17 +5207,19 @@ function demoFrame(now) {
   k = k * k * (3 - 2 * k);
 
   if (alpha > 0.01) {
-    let cx = ax + (bx - ax) * k, cy = ay + (by - ay) * k;
+    // 拖动时框的右下角就是鼠标：蚂蚁线必须跟着指针长，别先画满再等指针到位
+    const cornerX = ax + (bx - ax) * k, cornerY = ay + (by - ay) * k;
+    let cx = cornerX, cy = cornerY;
     if (p >= 0.52) {                       // 抬手后光标滑到框中间，准备右键删掉它
       const u = rdEase((p - 0.52) / 0.10);
       cx += (ccx - cx) * u; cy += (ccy - cy) * u;
     }
-    const rw = Math.max(2, cx - ax), rh = Math.max(2, cy - ay);
+    const rw = Math.max(2, cornerX - ax), rh = Math.max(2, cornerY - ay);
     const delPress = p >= 0.62 && p < 0.70;
     g.save();
     g.globalAlpha = alpha;
     if (k > 0.004) {
-      demoRoundRect(g, ax, ay, bx - ax, by - ay, 6);
+      demoRoundRect(g, ax, ay, rw, rh, 6);
       g.fillStyle = 'rgba(78,161,255,.13)'; g.fill();
       g.setLineDash([9, 6]); g.lineDashOffset = -el / 45;      // 蚂蚁线一直走
       g.lineWidth = 2.5; g.strokeStyle = '#4ea1ff'; g.stroke();
@@ -5356,9 +5358,10 @@ function rdCursorAt(L, t) {
   const inC = [L.inX + L.inW / 2, L.fy + L.fh / 2];
   const btnC = [L.btnX + L.btnW / 2, L.fy + L.fh / 2];
   const stops = [
-    [0, L.W * 0.34, L.H * 0.34], [700, AX, L.ry + 8], [1200, AX, L.ry + L.rh - 8],
-    [2000, BX, L.ry + 8], [2500, BX, L.ry + L.rh - 8],
-    [3350, inC[0], inC[1]], [4400, inC[0], inC[1]], [4950, btnC[0], btnC[1]], [RD_END, btnC[0], btnC[1]],
+    [0, L.W * 0.34, L.H * 0.34], [700, AX, L.ry + 3], [1200, AX, L.ry + 27],
+    [2000, BX, L.ry + 3], [2500, BX, L.ry + 27],
+    [2950, BX + 34, L.ry + L.rh + 26],      // 四个点都点完，光标先挪开一点
+    [3500, inC[0], inC[1]], [4400, inC[0], inC[1]], [4950, btnC[0], btnC[1]], [RD_END, btnC[0], btnC[1]],
   ];
   for (let i = 0; i < stops.length - 1; i++) {
     const a = stops[i], b = stops[i + 1];
@@ -5480,21 +5483,10 @@ function rdDraw(g, t, L) {
   g.fillStyle = '#26261f'; g.textAlign = 'center'; g.textBaseline = 'top';
   g.font = (L.narrow ? 9 : 10) + 'px system-ui,sans-serif';
   for (let i = 0; i <= 10; i++) g.fillText(String(i), rx + i * cm, ry + (L.narrow ? 33 : 36));
-  // 两条示范刻度线（拉长以便看清“两端”）
-  [[AX, t >= 800], [BX, t >= 2100]].forEach(([x, on]) => {
-    g.save();
-    if (on) { g.shadowColor = 'rgba(78,161,255,.8)'; g.shadowBlur = 8; }
-    g.strokeStyle = on ? '#4ea1ff' : 'rgba(78,161,255,.45)';
-    g.lineWidth = on ? 2.6 : 1.8;
-    g.setLineDash(on ? [] : [5, 4]);
-    g.beginPath(); g.moveTo(x, ry + 6); g.lineTo(x, ry + rh - 6); g.stroke();
-    g.restore();
-    g.setLineDash([]);
-  });
   g.restore();
 
   // 四次点击：波纹 + 编号
-  const pts = [[AX, ry + 8], [AX, ry + rh - 8], [BX, ry + 8], [BX, ry + rh - 8]];
+  const pts = [[AX, ry + 3], [AX, ry + 27], [BX, ry + 3], [BX, ry + 27]];
   pts.forEach(([x, y], i) => {
     const ct = RD_CLICKS[i];
     if (t < ct) return;
@@ -5506,7 +5498,7 @@ function rdDraw(g, t, L) {
       g.lineWidth = 2; g.stroke();
     }
     g.beginPath(); g.arc(x, y, 3.4, 0, Math.PI * 2); g.fillStyle = '#4ea1ff'; g.fill();
-    const bx = x + (x > (AX + BX) / 2 ? -12 : 12), by = y + (i % 2 === 0 ? -5 : 15);
+    const bx = x + (x > (AX + BX) / 2 ? -14 : 14), by = y;
     g.beginPath(); g.arc(bx, by, 8, 0, Math.PI * 2); g.fillStyle = 'rgba(12,16,22,.92)'; g.fill();
     g.strokeStyle = '#4ea1ff'; g.lineWidth = 1; g.stroke();
     g.fillStyle = '#dbe8ff'; g.font = '700 10px system-ui,sans-serif';
@@ -5515,8 +5507,8 @@ function rdDraw(g, t, L) {
   });
 
   // 长度括号（第三条说明起出现）
-  if (t >= 3050) {
-    const a = Math.min(1, (t - 3050) / 260);
+  if (t >= 3030) {
+    const a = Math.min(1, (t - 3030) / 220);
     const by = ry + rh + 16;
     g.save(); g.globalAlpha *= a;
     g.strokeStyle = '#8fb6ef'; g.lineWidth = 1.4;
