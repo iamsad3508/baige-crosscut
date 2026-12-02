@@ -5588,9 +5588,76 @@ function rdDraw(g, t, L) {
   });
 })();
 
+/* ---------------- 合成一块“百格样板”图（吸色 / 块确认示范共用） ----------------
+   之前两段示范是抽象色块，用户看不出这是百格。这里改成画一块像照片的样板：
+   暗漆 + 微噪点 + 亮银色的刀缝（缝里就是基材），6×6 格，几何完全可控，
+   所以“在缝里吸色”“点块号排除”都能对得准。 */
+let ccTex = null, ccPattern = null;
+const CC_N = 6;                 // 6×6 格（7 条刀缝）
+
+function ccTexture() {
+  if (ccTex) return ccTex;
+  const c = document.createElement('canvas'); c.width = c.height = 160;
+  const x = c.getContext('2d');
+  x.fillStyle = '#1a1b20'; x.fillRect(0, 0, 160, 160);
+  for (let i = 0; i < 3000; i++) {
+    const v = 16 + Math.random() * 30;
+    x.fillStyle = 'rgba(' + (v | 0) + ',' + (v | 0) + ',' + ((v + 3) | 0) + ',' + (0.04 + Math.random() * 0.14).toFixed(2) + ')';
+    x.fillRect(Math.random() * 160, Math.random() * 160, 1 + Math.random() * 2, 1 + Math.random() * 2);
+  }
+  ccTex = c; return c;
+}
+
+/* 画样板：返回每格的边界，方便把点击点/块号对上 */
+function ccSample(g, x, y, w, h) {
+  g.save();
+  demoRoundRect(g, x, y, w, h, 8); g.clip();
+  if (!ccPattern) ccPattern = g.createPattern(ccTexture(), 'repeat');
+  g.fillStyle = ccPattern || '#1a1b20'; g.fillRect(x, y, w, h);
+  // 上亮下暗的环境光
+  const lg = g.createLinearGradient(0, y, 0, y + h);
+  lg.addColorStop(0, 'rgba(255,255,255,.07)'); lg.addColorStop(.55, 'rgba(0,0,0,0)');
+  lg.addColorStop(1, 'rgba(0,0,0,.28)');
+  g.fillStyle = lg; g.fillRect(x, y, w, h);
+
+  const cw = w / CC_N, chh = h / CC_N;
+  // 刀缝：先暗边再亮缝，像刀切开的沟
+  for (let i = 1; i < CC_N; i++) {
+    const jx = (i % 2 ? 1.1 : -0.9), jy = (i % 3 ? -0.8 : 1.2);
+    const lx = x + i * cw + jx, ly = y + i * chh + jy;
+    g.fillStyle = 'rgba(0,0,0,.55)';
+    g.fillRect(lx - 2.6, y, 5.2, h);
+    g.fillStyle = 'rgba(0,0,0,.55)';
+    g.fillRect(x, ly - 2.6, w, 5.2);
+    g.fillStyle = '#c9ccd0'; g.fillRect(lx - 1.1, y, 2.2, h);
+    g.fillStyle = '#cfd2d6'; g.fillRect(x, ly - 1.1, w, 2.2);
+    g.fillStyle = 'rgba(255,255,255,.55)'; g.fillRect(lx - 0.5, y, 0.9, h);
+    g.fillStyle = 'rgba(255,255,255,.55)'; g.fillRect(x, ly - 0.5, w, 0.9);
+  }
+  // 一点崩边碎屑（别太整齐）
+  [[.22, .18, 3.2], [.63, .41, 2.6], [.78, .77, 3.6], [.35, .72, 2.4]].forEach(([fx, fy, r]) => {
+    g.beginPath(); g.arc(x + w * fx, y + h * fy, r, 0, Math.PI * 2);
+    g.fillStyle = 'rgba(190,193,198,.55)'; g.fill();
+  });
+  g.restore();
+  demoRoundRect(g, x + .5, y + .5, w - 1, h - 1, 8);
+  g.strokeStyle = 'rgba(0,0,0,.6)'; g.lineWidth = 1; g.stroke();
+  return { x: x, y: y, w: w, h: h, cw: cw, ch: chh };
+}
+
+/* 蚂蚁线框（和真实选区一样会爬） */
+function ccAnts(g, x, y, w, h, t) {
+  g.save();
+  g.setLineDash([7, 5]);
+  g.lineDashOffset = -(t / 42) % 12;
+  g.lineWidth = 3; g.strokeStyle = 'rgba(0,0,0,.7)'; g.strokeRect(x, y, w, h);
+  g.lineDashOffset = -(t / 42) % 12 + 6;
+  g.lineWidth = 1.3; g.strokeStyle = '#eaf0f8'; g.strokeRect(x, y, w, h);
+  g.restore();
+}
+
 /* ---------------- 吸色示范（专业模式，手动触发，循环） ----------------
-   演示：在照片上点一下完好漆膜、再点一下露底基材 → 两行色样就位。
-   和其他示范一样：独立覆盖层、pointer-events:none、不读不写 S.samples。 */
+   点格子里=漆膜，点刀缝里=基材；两个颜色在卡片右侧排成两行。 */
 const pkCv = $('#cvPickDemo');
 const pkG = pkCv ? pkCv.getContext('2d') : null;
 const PK_CYCLE = 9400;
@@ -5599,7 +5666,7 @@ let pkRaf = 0, pkT0 = 0, pkOn = false;
 
 function pkStart() {
   if (!pkG || pkOn) return;
-  rdStop(); blkStop();                       // 同一时间只放一个示范
+  rdStop(); blkStop(); demoStop();          // 同一时间只放一个示范
   pkOn = true; pkCv.classList.add('on');
   const tip = $('#pickTip'); if (tip) tip.classList.add('on');
   document.body.classList.add('tut-open');
@@ -5626,7 +5693,7 @@ function pkFrame(now) {
   g.clearRect(0, 0, W, H);
   const t = (now - pkT0) % PK_CYCLE;
   const fade = Math.min(1, t / 260) * (t > PK_CYCLE - 620 ? Math.max(0, (PK_CYCLE - t) / 620) : 1);
-  g.fillStyle = 'rgba(6,8,12,0.58)'; g.fillRect(0, 0, W, H);
+  g.fillStyle = 'rgba(6,8,12,0.62)'; g.fillRect(0, 0, W, H);
   const L = rdLayout(W < 560 || H < 520);
   const f = Math.max(0.42, Math.min(L.narrow ? 1.3 : 1.25, (W - 18) / L.W, (H - 18) / L.H));
   const ox = (W - L.W * f) / 2, oy = (H - L.H * f) / 2;
@@ -5639,93 +5706,89 @@ function pkChip(g, cx, cy, rgb, text, W) {
   g.font = '600 12px system-ui,"PingFang SC","Microsoft YaHei",sans-serif';
   const tw = g.measureText(text).width;
   const w = tw + 44, h = 28;
-  let x = cx + 16, y = cy - 40;
-  if (x + w > W - 8) x = cx - w - 16;
-  if (y < 6) y = cy + 18;
+  let x = cx + 14, y = cy - 42;
+  if (x + w > W - 6) x = cx - w - 14;
+  if (x < 6) x = 6;
+  if (y < 6) y = cy + 16;
   demoRoundRect(g, x, y, w, h, 8);
-  g.fillStyle = 'rgba(12,16,22,.92)'; g.fill();
-  g.strokeStyle = 'rgba(120,170,255,.55)'; g.lineWidth = 1; g.stroke();
+  g.fillStyle = 'rgba(12,16,22,.94)'; g.fill();
+  g.strokeStyle = 'rgba(120,170,255,.6)'; g.lineWidth = 1; g.stroke();
   g.beginPath(); g.arc(x + 14, y + h / 2, 7, 0, Math.PI * 2);
   g.fillStyle = 'rgb(' + rgb.join(',') + ')'; g.fill();
-  g.strokeStyle = 'rgba(255,255,255,.35)'; g.stroke();
+  g.strokeStyle = 'rgba(255,255,255,.45)'; g.stroke();
   g.fillStyle = '#dbe8ff'; g.textAlign = 'left'; g.textBaseline = 'middle';
   g.fillText(text, x + 26, y + h / 2 + 0.5);
 }
+const PK_COAT = [26, 27, 31];
+const PK_SUB = [205, 207, 211];
+
 function pkDraw(g, t, L) {
-  // 卡片
   g.save();
   g.shadowColor = 'rgba(0,0,0,.55)'; g.shadowBlur = 34; g.shadowOffsetY = 12;
   demoRoundRect(g, 0, 0, L.W, L.H, 16); g.fillStyle = '#11161e'; g.fill();
   g.restore();
   demoRoundRect(g, 0.5, 0.5, L.W - 1, L.H - 1, 16); g.strokeStyle = '#2c3542'; g.lineWidth = 1; g.stroke();
 
-  const px = L.labelX, pw = L.W - L.labelX * 2;
-  const py = L.narrow ? 86 : 96, ph = L.narrow ? 170 : 190;
-
-  // 步骤气泡
   const cap = t < 1800 ? T('吸色：在照片上点两个颜色', 'Sampling: click two colours on the photo')
-    : t < 3400 ? T('① 点一下完好的漆膜', '① Click a spot of intact coating')
-    : t < 4800 ? T('② 再点一下露底的基材', '② Now click an exposed substrate spot')
-    : T('③ 颜色齐了，点「计算」就出结果', '③ Both colours set — press “Calculate”');
-  const done = t >= 4800;
-  rdPill(g, cap, L.W / 2, py - 38, L.W - 24, done);
+    : t < 3400 ? T('① 点格子里 = 漆膜', '① Click inside a square = coating')
+    : t < 4800 ? T('② 点刀缝里 = 基材', '② Click in a cut seam = substrate')
+    : T('③ 两个颜色齐了，点「计算」', '③ Both colours set — press “Calculate”');
+  rdPill(g, cap, L.W / 2, L.narrow ? 24 : 26, L.W - 24, t >= 4800);
 
-  // 假照片：浅色漆膜 + 刀缝 + 一块露底
-  demoRoundRect(g, px, py, pw, ph, 10); g.fillStyle = '#d3cec2'; g.fill();
-  g.strokeStyle = '#8f8a7c'; g.lineWidth = 1; g.stroke();
-  g.save();
-  demoRoundRect(g, px, py, pw, ph, 10); g.clip();
-  g.fillStyle = '#4b4b52';
-  [0.30, 0.64].forEach(fx => g.fillRect(px + pw * fx - 4, py, 8, ph));
-  g.fillRect(px, py + ph * 0.56 - 4, pw, 8);
-  g.fillStyle = '#3b3b44';
-  demoRoundRect(g, px + pw * 0.67, py + ph * 0.60, pw * 0.27, ph * 0.31, 6); g.fill();
-  g.fillStyle = 'rgba(0,0,0,.06)';
-  for (let i = 0; i < 5; i++) g.fillRect(px + pw * (0.06 + i * 0.19), py + 8, pw * 0.10, ph - 16);
-  g.restore();
+  const side = L.narrow ? 300 : 344;
+  const px = L.narrow ? (L.W - side) / 2 : 22;
+  const py = L.narrow ? 44 : 56;
+  const box = ccSample(g, px, py, side, side);
 
-  const c1 = [px + pw * 0.16, py + ph * 0.30];
-  const c2 = [px + pw * 0.79, py + ph * 0.75];
+  const c1 = [px + box.cw * 1.5, py + box.ch * 1.5];          // 第一格中心：漆膜
+  const c2 = [px + box.cw * 3, py + box.ch * 2.5];            // 第 3 条竖缝：基材
+
   // 点击波纹
   [[c1, PK_CLICKS[0]], [c2, PK_CLICKS[1]]].forEach(([p, ct]) => {
     if (t < ct) return;
     const e = t - ct;
-    if (e < 650) {
-      const u = e / 650;
-      g.beginPath(); g.arc(p[0], p[1], 6 + u * 20, 0, Math.PI * 2);
-      g.strokeStyle = 'rgba(78,161,255,' + (0.85 * (1 - u)).toFixed(3) + ')';
+    if (e < 700) {
+      const u = e / 700;
+      g.beginPath(); g.arc(p[0], p[1], 5 + u * 20, 0, Math.PI * 2);
+      g.strokeStyle = 'rgba(78,161,255,' + (0.9 * (1 - u)).toFixed(3) + ')';
       g.lineWidth = 2; g.stroke();
     }
-    g.beginPath(); g.arc(p[0], p[1], 3.6, 0, Math.PI * 2); g.fillStyle = '#4ea1ff'; g.fill();
+    g.beginPath(); g.arc(p[0], p[1], 3.4, 0, Math.PI * 2); g.fillStyle = '#4ea1ff'; g.fill();
+    if (t >= ct) {                                             // 常驻小圈，标住“就是这一点”
+      g.beginPath(); g.arc(p[0], p[1], 9, 0, Math.PI * 2);
+      g.strokeStyle = 'rgba(78,161,255,.55)'; g.lineWidth = 1.2; g.stroke();
+    }
   });
-  if (t >= PK_CLICKS[0]) pkChip(g, c1[0], c1[1], [229, 225, 219], T('漆膜 RGB 229,225,219', 'coating RGB 229,225,219'), L.W);
-  if (t >= PK_CLICKS[1]) pkChip(g, c2[0], c2[1], [72, 72, 78], T('基材 RGB 72,72,78', 'substrate RGB 72,72,78'), L.W);
+  if (t >= PK_CLICKS[0]) pkChip(g, c1[0], c1[1], PK_COAT, T('漆膜 RGB 26,27,31', 'coating RGB 26,27,31'), L.W);
+  if (t >= PK_CLICKS[1]) pkChip(g, c2[0], c2[1], PK_SUB, T('基材 RGB 205,207,211', 'substrate RGB 205,207,211'), L.W);
 
-  // 两行色样
-  const sy = py + ph + 34;
+  // 右侧 / 下方：两行色样
   const rows = [
-    { at: PK_CLICKS[0], rgb: [229, 225, 219], txt: T('漆膜 RGB 229,225,219', 'Coating RGB 229,225,219') },
-    { at: PK_CLICKS[1], rgb: [72, 72, 78], txt: T('基材 RGB 72,72,78', 'Substrate RGB 72,72,78') },
+    { at: PK_CLICKS[0], rgb: PK_COAT, name: T('漆膜（格子里）', 'Coating (in a square)') },
+    { at: PK_CLICKS[1], rgb: PK_SUB, name: T('基材（刀缝里）', 'Substrate (in a seam)') },
   ];
+  const rx = L.narrow ? px : px + side + 22;
+  const rw = L.narrow ? side : L.W - rx - 22;
+  const ry0 = L.narrow ? py + side + 18 : py + 8;
   rows.forEach((r, i) => {
+    const y = ry0 + i * 34;
     if (t < r.at) return;
-    const ry2 = sy + i * 30;
-    demoRoundRect(g, L.labelX, ry2, L.W - L.labelX * 2, 26, 7);
+    demoRoundRect(g, rx, y, rw, 30, 7);
     g.fillStyle = 'rgba(255,255,255,.05)'; g.fill();
     g.strokeStyle = '#2c3542'; g.lineWidth = 1; g.stroke();
-    g.beginPath(); g.arc(L.labelX + 15, ry2 + 13, 7, 0, Math.PI * 2);
+    g.beginPath(); g.arc(rx + 16, y + 15, 8, 0, Math.PI * 2);
     g.fillStyle = 'rgb(' + r.rgb.join(',') + ')'; g.fill();
-    g.strokeStyle = 'rgba(255,255,255,.35)'; g.stroke();
+    g.strokeStyle = 'rgba(255,255,255,.4)'; g.stroke();
     g.fillStyle = '#c8d0dd'; g.font = '12px system-ui,"PingFang SC",sans-serif';
     g.textAlign = 'left'; g.textBaseline = 'middle';
-    g.fillText(r.txt, L.labelX + 28, ry2 + 13.5);
+    g.fillText(r.name, rx + 30, y + 15.5);
   });
 
   // 光标
   const ca = Math.min(1, Math.max(0, (t - 380) / 260));
   if (ca > 0.01) {
-    const stops = [[0, px + pw * 0.5, py + ph * 1.05], [2000, c1[0], c1[1]], [3500, c2[0], c2[1]], [PK_CYCLE, c2[0], c2[1]]];
-    let pos = stops[stops.length - 1];
+    const stops = [[0, px + side * 0.62, py + side * 0.92], [2000, c1[0], c1[1]], [3500, c2[0], c2[1]], [PK_CYCLE, c2[0], c2[1]]];
+    let pos = { x: c2[0], y: c2[1] };
     for (let i = 0; i < stops.length - 1; i++) {
       const a = stops[i], b = stops[i + 1];
       if (t <= b[0]) {
@@ -5749,17 +5812,18 @@ function pkDraw(g, t, L) {
 }
 
 /* ---------------- 块确认示范（专业模式，手动触发，循环） ----------------
-   演示：点一个块号把它排除（误判刀缝），再点一下恢复；说明合计会自动更新。
-   纯合成网格，不读 S.blocks。 */
+   真实选区（蚂蚁线）+ 编号块；点一个被判“露底”的块 → 立即排除，计数实时变化，再点恢复。 */
 const blkCv = $('#cvBlockDemo');
 const blkG = blkCv ? blkCv.getContext('2d') : null;
 const BLK_CYCLE = 10400;
-const BLK_T0 = 2800, BLK_T1 = 5500;          // 排除 / 恢复
+const BLK_T0 = 2800, BLK_T1 = 5500;            // 排除 / 恢复
+const BLK_BAD = [8, 15, 26];                    // 被判“露底”的块（6×6）
+const BLK_TARGET = 15;                          // 示范要排除的就是 15
 let blkRaf = 0, blkT0 = 0, blkOn = false;
 
 function blkStart() {
   if (!blkG || blkOn) return;
-  rdStop(); pkStop();
+  rdStop(); pkStop(); demoStop();
   blkOn = true; blkCv.classList.add('on');
   const tip = $('#blockTip'); if (tip) tip.classList.add('on');
   document.body.classList.add('tut-open');
@@ -5786,7 +5850,7 @@ function blkFrame(now) {
   g.clearRect(0, 0, W, H);
   const t = (now - blkT0) % BLK_CYCLE;
   const fade = Math.min(1, t / 260) * (t > BLK_CYCLE - 620 ? Math.max(0, (BLK_CYCLE - t) / 620) : 1);
-  g.fillStyle = 'rgba(6,8,12,0.58)'; g.fillRect(0, 0, W, H);
+  g.fillStyle = 'rgba(6,8,12,0.62)'; g.fillRect(0, 0, W, H);
   const L = rdLayout(W < 560 || H < 520);
   const f = Math.max(0.42, Math.min(L.narrow ? 1.3 : 1.25, (W - 18) / L.W, (H - 18) / L.H));
   const ox = (W - L.W * f) / 2, oy = (H - L.H * f) / 2;
@@ -5802,65 +5866,90 @@ function blkDraw(g, t, L) {
   g.restore();
   demoRoundRect(g, 0.5, 0.5, L.W - 1, L.H - 1, 16); g.strokeStyle = '#2c3542'; g.lineWidth = 1; g.stroke();
 
-  const cols = 6, rows = 4, gap = L.narrow ? 8 : 12;
-  const gx = L.labelX, gw = L.W - L.labelX * 2;
-  const gy = L.narrow ? 92 : 102;
-  const cw = (gw - gap * (cols - 1)) / cols;
-  const ch = L.narrow ? 42 : 54;
-  const bad = new Set([3, 9, 14]);            // 这些块被误判成脱落（红）
-  const target = 9;                            // 演示要排除的就是 9
   const excluded = t >= BLK_T0 && t < BLK_T1;
+  const badLeft = BLK_BAD.length - (excluded ? 1 : 0);
 
   const cap = t < 1800 ? T('块确认：点块号排除误判，再点恢复', 'Block check: click a number to exclude, click again to restore')
-    : t < 4300 ? T('① 点这个块号，把它排除', '① Click this block number to exclude it')
+    : t < 4300 ? T('① 点这块的编号，把它排除', '① Click this block number to exclude it')
     : t < 6400 ? T('② 再点一下同一块就恢复', '② Click the same block again to restore it')
-    : T('③ 排除的块不计入脱落率，合计自动更新', '③ Excluded blocks are left out of the result');
-  rdPill(g, cap, L.W / 2, gy - 40, L.W - 24, t >= 6400);
+    : T('③ 排除的块不计入脱落率，合计自动更新', '③ Excluded blocks drop out of the result');
+  rdPill(g, cap, L.W / 2, L.narrow ? 24 : 26, L.W - 24, t >= 6400);
 
+  const side = L.narrow ? 300 : 340;
+  const px = L.narrow ? (L.W - side) / 2 : 22;
+  const py = L.narrow ? 44 : 56;
+  const box = ccSample(g, px, py, side, side);
+  // 真实选区框：蚂蚁线（贴着刀缝外沿）
+  ccAnts(g, box.x - 5, box.y - 5, box.w + 10, box.h + 10, t);
+
+  // 块号 + 露底块
   let targetBox = null;
-  for (let i = 1; i <= cols * rows; i++) {
-    const r = Math.floor((i - 1) / cols), c = (i - 1) % cols;
-    const x = gx + c * (cw + gap), y = gy + r * (ch + gap);
-    const isBad = bad.has(i), isTarget = i === target;
-    const ex = isTarget && excluded;
-    demoRoundRect(g, x, y, cw, ch, 6);
-    if (ex) { g.fillStyle = 'rgba(255,255,255,.03)'; g.fill(); g.strokeStyle = 'rgba(150,160,175,.5)'; }
-    else if (isBad) { g.fillStyle = 'rgba(248,81,73,.16)'; g.fill(); g.strokeStyle = 'rgba(248,81,73,.65)'; }
-    else { g.fillStyle = 'rgba(255,255,255,.04)'; g.fill(); g.strokeStyle = 'rgba(160,170,185,.28)'; }
-    g.lineWidth = 1; g.stroke();
-    if (ex) {                                   // 排除：灰掉 + 一道斜杠
-      g.strokeStyle = 'rgba(180,190,205,.45)'; g.lineWidth = 1.5;
-      g.beginPath(); g.moveTo(x + 8, y + ch - 8); g.lineTo(x + cw - 8, y + 8); g.stroke();
+  for (let r = 0; r < CC_N; r++) {
+    for (let c = 0; c < CC_N; c++) {
+      const n = r * CC_N + c + 1;
+      if (!BLK_BAD.includes(n)) continue;
+      const x = box.x + c * box.cw, y = box.y + r * box.ch;
+      const isTarget = n === BLK_TARGET, ex = isTarget && excluded;
+      if (!ex) {
+        demoRoundRect(g, x + 1, y + 1, box.cw - 2, box.ch - 2, 4);
+        g.fillStyle = 'rgba(248,81,73,.28)'; g.fill();
+        g.strokeStyle = 'rgba(248,81,73,.95)'; g.lineWidth = 1.6; g.stroke();
+      }
+      // 编号标签
+      const tw = 15, th = 13;
+      demoRoundRect(g, x + 3, y + 3, tw, th, 3);
+      g.fillStyle = ex ? 'rgba(90,98,112,.9)' : 'rgba(214,52,44,.95)'; g.fill();
+      g.fillStyle = '#fff'; g.font = '600 9px system-ui,sans-serif';
+      g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.fillText(String(n), x + 3 + tw / 2, y + 3 + th / 2 + 0.5);
+      if (ex) {
+        g.save(); g.setLineDash([4, 3]); g.strokeStyle = 'rgba(160,170,185,.75)'; g.lineWidth = 1.2;
+        g.strokeRect(x + 1, y + 1, box.cw - 2, box.ch - 2); g.restore();
+        g.strokeStyle = 'rgba(180,190,205,.5)'; g.lineWidth = 1.4;
+        g.beginPath(); g.moveTo(x + 6, y + box.ch - 6); g.lineTo(x + box.cw - 6, y + 6); g.stroke();
+      }
+      if (isTarget) targetBox = { x: x, y: y, w: box.cw, h: box.ch };
     }
-    g.fillStyle = ex ? '#5b6675' : (isBad ? '#ffb3ae' : '#8b96a8');
-    g.font = '600 ' + (L.narrow ? 10 : 11) + 'px system-ui,sans-serif';
-    g.textAlign = 'left'; g.textBaseline = 'top';
-    g.fillText(String(i), x + 7, y + 6);
-    if (isTarget) targetBox = [x, y, cw, ch];
   }
 
-  // 点击波纹 + 提示
+  // 右侧 / 下方：实时计数（这就是“点一下会发生什么”）
+  const rx = L.narrow ? px : px + side + 22;
+  const rw = L.narrow ? side : L.W - rx - 22;
+  const ry = L.narrow ? py + side + 14 : py + 4;
+  const flash = excluded && t < BLK_T0 + 700 ? 1 + (1 - (t - BLK_T0) / 700) * 0.25 : 1;
+  g.save();
+  g.translate(rx, ry);
+  g.scale(flash, flash);
+  g.textAlign = 'left'; g.textBaseline = 'alphabetic';
+  g.fillStyle = badLeft ? '#f85149' : '#3fb950';
+  g.font = '700 26px system-ui,sans-serif';
+  g.fillText(T('露底 ', 'Exposed ') + badLeft + T(' 块', ''), 0, 30);
+  g.fillStyle = '#8b96a8'; g.font = '12px system-ui,sans-serif';
+  g.fillText(excluded ? T('已排除 1 块 · 合计已更新', '1 block excluded · total updated')
+    : T('共 ' + BLK_BAD.length + ' 块露底', BLK_BAD.length + ' exposed blocks'), 0, 52);
+  g.fillStyle = 'rgba(200,208,221,.75)'; g.font = '11.5px system-ui,sans-serif';
+  g.fillText(T('点红色编号排除刀缝误判', 'Click a red number to exclude it'), 0, 76);
+  g.fillText(T('再点一下同一块就恢复', 'Click it again to restore'), 0, 94);
+  g.restore();
+
+  // 点击波纹（在块 15 上）
   if (targetBox) {
-    const cx = targetBox[0] + targetBox[2] / 2, cy = targetBox[1] + targetBox[3] / 2;
+    const cx = targetBox.x + targetBox.w / 2, cy = targetBox.y + targetBox.h / 2;
     [BLK_T0, BLK_T1].forEach(ct => {
       if (t < ct) return;
       const e = t - ct;
-      if (e < 650) {
-        const u = e / 650;
+      if (e < 700) {
+        const u = e / 700;
         g.beginPath(); g.arc(cx, cy, 5 + u * 22, 0, Math.PI * 2);
-        g.strokeStyle = 'rgba(78,161,255,' + (0.85 * (1 - u)).toFixed(3) + ')';
+        g.strokeStyle = 'rgba(78,161,255,' + (0.9 * (1 - u)).toFixed(3) + ')';
         g.lineWidth = 2; g.stroke();
       }
     });
-    const chipY = gy + rows * (ch + gap) + 2;
-    if (t >= BLK_T0 && t < BLK_T0 + 1200) rdPill(g, T('已排除这块 · 合计已更新', 'Block excluded · total updated'), L.W / 2, chipY, L.W - 24, false);
-    if (t >= BLK_T1 && t < BLK_T1 + 1200) rdPill(g, T('已恢复', 'Restored'), L.W / 2, chipY, L.W - 24, false);
 
-    // 光标
     const ca = Math.min(1, Math.max(0, (t - 380) / 260));
     if (ca > 0.01) {
-      const stops = [[0, gx + gw * 0.9, gy + ch * 3.6], [2700, cx, cy], [5300, cx, cy], [BLK_CYCLE, cx, cy]];
-      let pos = stops[stops.length - 1];
+      const stops = [[0, px + side * 0.9, py + side * 0.95], [2700, cx, cy], [5300, cx, cy], [BLK_CYCLE, cx, cy]];
+      let pos = { x: cx, y: cy };
       for (let i = 0; i < stops.length - 1; i++) {
         const a = stops[i], b = stops[i + 1];
         if (t <= b[0]) {
