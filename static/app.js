@@ -1011,6 +1011,7 @@ function startAnts() {
 }
 
 function drawBlocks() {
+  if (uiIsBasic()) return;                    // 简单模式：只给蚂蚁线，不给块号
   const B = S.blocks;
   if (!B || !B.rois || !S.blocksOn) return;   // 换判法/换图时会置空，别当成有块
   // 标准百格：块号同样只画在有效格内（刀缝带由 drawModelGrid() 覆盖擦掉）
@@ -3899,7 +3900,7 @@ async function listBlocks(silent) {
     draw(); renderBlocks();
     const n = r.rois.reduce((a, x) => a + x.blocks.length, 0);
     if (!silent) setStatus(T(`列出 ${n} 块`, `${n} blocks listed`));
-    else setStatus(tf('status.autoBlocks', n));
+    else setStatus(tf(uiIsBasic() ? 'status.autoBlocksBasic' : 'status.autoBlocks', n));
   } catch (err) {
     if (!silent) setStatus(T('列块失败：', 'Listing blocks failed: ') + err.message);
   } finally {
@@ -4080,6 +4081,7 @@ function renderBlocks() {
 }
 
 function toggleBlock(ri, i) {
+  if (uiIsBasic()) return;            // 简单模式不给排除块的操作（切档时也已拉回框选，双击保险）
   if (S.exmode === 'grid') return;    // 百格块仅作标注展示，排除操作一律不生效
   const B = S.blocks;
   if (!B || !B.rois[ri]) return;
@@ -5082,7 +5084,9 @@ function applyUiMode(m) {
   }
   $$('#uiModeSw button').forEach(b => b.classList.toggle('on', b.dataset.uimode === (basic ? 'basic' : 'pro')));
   if (basic) {
-    S.semi = true; S.detail = false; S.blocksOn = false;
+    // 简单模式：蚂蚁线（脱落块轮廓）默认开——它是“哪里被判成脱落”最直观的一层，
+    // 比任何数字都好读；块号与排除操作仍然不给（drawBlocks/toggleBlock 里另有两道闸门）。
+    S.semi = true; S.detail = false; S.blocksOn = true;
     // 画布默认按框选操作：从「量尺/吸色」切进简单模式时回到框选页，
     // 页签即画布模式，框选激活时不可能误触发量刀缝。
     const b0 = $$('.tabs button').find(x => x.dataset.tab === 'roi');
