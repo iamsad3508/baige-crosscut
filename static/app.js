@@ -4237,7 +4237,7 @@ async function saveRecord() {
       id: S.id, name: S.name || T('未命名', 'untitled'), res: S.res,
       rois: S.rois.map(x => ({ box: x.box, ang: x.ang || 0 })),
       samples: S.samples.map(s => ({ rgb: s.rgb, role: s.role, manual: !!s.manual })),
-      tol: S.tol, purity: S.purity, line_px: S.line, mode: srvMode(),
+      tol: S.tol, purity: S.purity, line_px: S.line, mode: srvMode(), exmode: S.exmode,
       calib: S.calib ? { px_per_mm: S.calib.px_per_mm, px_per_mm_full: S.calib.px_per_mm_full,
                          mm: S.calib.mm, span: S.calib.span,
                          unit: calibUnitText(), len: parseFloat(($('#calibLen') || {}).value) || null } : null,
@@ -4320,7 +4320,8 @@ async function openRecord(rid) {
   markLineSrc(rec.line_px != null ? 'record' : 'default');
     S.widthTouched = true; S.suggRetry = false;   // 记录里的宽度就是当时的定论，别被建议值顶掉
     S.kneeWarn = rec.knee_warn || '';             // 存的时候判法没定出 k 的警告，重开还在
-    applyExmode(rec.mode || 'width');        // 判法也要还原：不然重开时按当前下拉算，和存下的数字对不上
+    applyExmode(rec.exmode || rec.mode || 'width');   // 先认 exmode（标准百格），老记录没有 exmode 才退回 mode
+    // 判法也要还原：不然重开时按当前下拉算，和存下的数字对不上
     try { renderKneeWarn(); } catch (_) {}
     S.roiNative = !!rec.roi_native;          // 记录里存了分析口径，重开必须一致（这里只同步状态，别再触发一次计算）
     $('#chkRoiNative').checked = S.roiNative;

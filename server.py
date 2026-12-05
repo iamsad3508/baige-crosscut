@@ -65,7 +65,7 @@ MAX_ROI_PIXELS = 8_000_000
 
 # 算法版本：每次改动会影响判级数值的代码（吸色、容差、刀缝、判级阈值）就 +1。
 # 记录里存的是当时的版本，重开时能看出"数字为什么和存档不一样"。
-APP_VERSION = "3.0.63"      # 软件版本（发版时改；页面 <meta name="page-ver"> 与之不符就会提示刷新）
+APP_VERSION = "3.0.64"      # 软件版本（发版时改；页面 <meta name="page-ver"> 与之不符就会提示刷新）
 ALGO_VERSION = "2.17"      # 算法版本（改判级数值就 +1）
 
 app = FastAPI(title="百格分析", docs_url=None, redoc_url=None, openapi_url=None)
@@ -3416,12 +3416,22 @@ def _overlay_png(sess, req, max_w=1500, quality=92, cells=None, bands=None):
         meta.append({"blocks": bl, "rest": int(rest), "kept": int(kept.sum()),
                      "holes": nh, "hole_area": ha})
 
-    im0 = None
+    base_w, base_h = int(shape2[1]), int(shape2[0])
+    _band_qs, _cell_qs = [], []
+    for _b in (bands or []):
+        _q = _b.get("quad") if isinstance(_b, dict) else None
+        if _q and len(_q) >= 3:
+            _band_qs.append([tuple(view.to_view(p[0], p[1])) for p in _q])
+    for _c in (cells or []):
+        _q = _c.get("quad") if isinstance(_c, dict) else None
+        if _q and len(_q) >= 3:
+            _cell_qs.append([tuple(view.to_view(p[0], p[1])) for p in _q])
+
     if _grid_mode:
-        # 画布上显示的红色/绿色提示层就是 _build_overlay 出的那张 PNG（红色 = 露底，
-        # 绿色 = 漆膜，缩到 ≤1200 px、露底外扩 1 px 才看得见）。报告直接用同一张，
-        # 不用 cc.keep_mask 的开运算——那个会把 1~2 px 的细划痕整条抹掉，
-        # 结果就是"界面 6.2%、报告图上却几乎看不到红"。
+        # 画布上那层红/绿就是 _build_overlay 出的 PNG，而且 app.js 在 draw() 里用
+        # gmCellPath() 把它**裁进有效格子**（static/app.js:223-230）：刀缝带、
+        # 格网外的空地、被弱线剪掉的格子都不上色。报告必须照搬这个裁剪，
+        # 否则屏幕上看着没红的地方，报告里会整片泛红。
         try:
             _side = _res_to_side(req.res, sess.full_img())
             _url = _build_overlay(sess, work, samples, req.tol, req.purity, _side,
@@ -3430,46 +3440,51 @@ def _overlay_png(sess, req, max_w=1500, quality=92, cells=None, bands=None):
                                   full_size=(int(round(sess.size[0] * view.s6)),
                                              int(round(sess.size[1] * view.s6))),
                                   line_px=req.line_px, mode=getattr(req, "mode", "width"))
-            _k2 = _url.rsplit("/", 1)[-1].rsplit(".", 1)[0]
-            _pp = os.path.join(OVERLAYS, _k2 + ".png")
-            _lay = Image.open(_pp).convert("RGBA").resize(
-                (int(shape2[1]), int(shape2[0])), Image.BILINEAR)
-            im0 = Image.alpha_composite(Image.fromarray(
-                np.clip(base, 0, 255).astype(np.uint8)).convert("RGBA"), _lay).convert("RGB")
-            base = np.asarray(im0).astype(np.float32)
+            _kk = _url.rsplit("/", 1)[-1].rsplit(".", 1)[0]
+            _lay = Image.open(os.path.join(OVERLAYS, _kk + ".png")).convert("RGBA").resize(
+                (base_w, base_h), Image.LANCZOS)
+            _cm = Image.new("L", (base_w, base_h), 0)
+            _cd = ImageDraw.Draw(_cm)
+            for _q in _cell_qs:
+                _cd.polygon(_q, fill=255)
+            _mk = np.asarray(_cm) > 0
+            if _mk.any():
+                _rgb = np.clip(base, 0, 255).astype(np.uint8)
+                _ov = np.asarray(_lay).astype(np.float32)
+                _al = (_ov[..., 3:4] / 255.0) * 0.96          # 画布 globalAlpha 0.96
+                _mix = _rgb.astype(np.float32) * (1.0 - _al) + _ov[..., :3] * _al
+                _rgb[_mk] = np.clip(_mix[_mk], 0, 255).astype(np.uint8)
+                base = _rgb.astype(np.float32)
         except Exception:
-            im0 = None
+            pass
 
     # ---- 按标准百格：把画布上那套刀缝带与格线也画进来（报告图 = 界面结果）
-    _band_qs, _cell_qs = [], []
-    for _b in (bands or []):
-        _q = _b.get("quad") if isinstance(_b, dict) else None
-        if _q and len(_q) >= 3:
-            _band_qs.append([view.to_view(p[0], p[1]) for p in _q])
-    for _c in (cells or []):
-        _q = _c.get("quad") if isinstance(_c, dict) else None
-        if _q and len(_q) >= 3:
-            _cell_qs.append([view.to_view(p[0], p[1]) for p in _q])
     if _band_qs:
-        # 带内先贴回原图再上橙色（与画布一致）：红色不会从刀缝里透出来串成橙红
-        _bm = Image.new("L", (int(shape2[1]), int(shape2[0])), 0)
+        # 带内先贴回原图再上橙色（与画布 _paintBands 一致）：红色不会从缝里透出来串成橙红
+        _bm = Image.new("L", (base_w, base_h), 0)
         _bd = ImageDraw.Draw(_bm)
         for _q in _band_qs:
-            _bd.polygon([(float(p[0]), float(p[1])) for p in _q], fill=255)
-        _mk = np.asarray(_bm) > 0
-        if _mk.any():
+            _bd.polygon(_q, fill=255)
+        _mk2 = np.asarray(_bm) > 0
+        if _mk2.any():
             _orig = np.asarray(work["rgb"]).astype(np.float32)
-            base[_mk] = _orig[_mk] * 0.70 + np.array([255.0, 150.0, 40.0]) * 0.30
+            base[_mk2] = _orig[_mk2] * 0.70 + np.array([255.0, 150.0, 40.0]) * 0.30
 
-    im = im0 if im0 is not None else Image.fromarray(np.clip(base, 0, 255).astype(np.uint8)).convert("RGB")
-    if _cell_qs:
-        _lay = Image.new("RGBA", im.size, (0, 0, 0, 0))
-        _ld = ImageDraw.Draw(_lay)
-        _lw2 = max(2, im.width // 500)
+    im = Image.fromarray(np.clip(base, 0, 255).astype(np.uint8)).convert("RGB")
+    if _band_qs or _cell_qs:
+        # 3 倍超采样再缩回：PIL 直接填 3 px 宽的斜条会粗细乱跳，看着「刀缝带一大一小」
+        _SS = 3
+        _lw = max(1, int(round(im.width / 600.0)))       # 画布格线 = 1 CSS px @ ~600 px 宽
+        _ly = Image.new("RGBA", (base_w * _SS, base_h * _SS), (0, 0, 0, 0))
+        _ld = ImageDraw.Draw(_ly)
+        for _q in _band_qs:
+            _ld.line(list(_q) + [_q[0]], fill=(255, 205, 120, 230),
+                     width=max(1, _lw * _SS), joint="curve")
         for _q in _cell_qs:
-            _ld.line([(float(p[0]), float(p[1])) for p in _q] + [(float(_q[0][0]), float(_q[0][1]))],
-                     fill=(70, 225, 255, 166), width=_lw2)
-        im = Image.alpha_composite(im.convert("RGBA"), _lay).convert("RGB")
+            _ld.line(list(_q) + [_q[0]], fill=(70, 225, 255, 166),
+                     width=max(2, _lw * _SS), joint="curve")
+        _ly = _ly.resize((base_w, base_h), Image.LANCZOS)
+        im = Image.alpha_composite(im.convert("RGBA"), _ly).convert("RGB")
     dr = ImageDraw.Draw(im)
     lw = max(2, im.width // 700)
     font = cc._pil_font(max(16, im.width // 60))
@@ -5763,6 +5778,9 @@ class SaveReq(BaseModel):
     purity: float = 0.5
     line_px: int = 1
     mode: str = "width"
+    # 界面上的判法（width / grid）。mode 只认服务端的分析口径，标准百格是前端模式，
+    # 早先被 srvMode() 折成 width 存，重开就掉回「按露底分布」——单独记一个字段。
+    exmode: str = ""
     roi_native: bool = False
     # 手动排除块之后，前端手里的“已生效”结果（不传就存自动口径）
     pct: float | None = None
@@ -5898,6 +5916,7 @@ def records_save(req: SaveReq):
         "samples": [s.model_dump() for s in req.samples],
         "algo": ALGO_VERSION,
         "tol": req.tol, "purity": req.purity, "line_px": req.line_px, "mode": req.mode,
+        "exmode": (req.exmode or req.mode or "width"),
         "roi_native": bool(req.roi_native),
         "calib": req.calib,
         "rois": [{"box": list(r.box), "ang": r.ang} for r in req.rois],
