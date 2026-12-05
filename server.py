@@ -65,7 +65,7 @@ MAX_ROI_PIXELS = 8_000_000
 
 # 算法版本：每次改动会影响判级数值的代码（吸色、容差、刀缝、判级阈值）就 +1。
 # 记录里存的是当时的版本，重开时能看出"数字为什么和存档不一样"。
-APP_VERSION = "3.0.64"      # 软件版本（发版时改；页面 <meta name="page-ver"> 与之不符就会提示刷新）
+APP_VERSION = "3.0.65"      # 软件版本（发版时改；页面 <meta name="page-ver"> 与之不符就会提示刷新）
 ALGO_VERSION = "2.17"      # 算法版本（改判级数值就 +1）
 
 app = FastAPI(title="百格分析", docs_url=None, redoc_url=None, openapi_url=None)
@@ -3459,6 +3459,14 @@ def _overlay_png(sess, req, max_w=1500, quality=92, cells=None, bands=None):
             pass
 
     # ---- 按标准百格：把画布上那套刀缝带与格线也画进来（报告图 = 界面结果）
+    # 画布把刀缝带 clip 在各自的选区里（app.js: _groups → ctx.clip(gp)），带子不会伸出框外；
+    # 不裁的话带子两端会顶到框外，看着像「框外多出来几根橙色格子线」。
+    _roi_u = None
+    if masks:
+        _roi_u = np.zeros((base_h, base_w), bool)
+        for _m in masks:
+            if _m.shape[:2] == (base_h, base_w):
+                _roi_u |= _m
     if _band_qs:
         # 带内先贴回原图再上橙色（与画布 _paintBands 一致）：红色不会从缝里透出来串成橙红
         _bm = Image.new("L", (base_w, base_h), 0)
@@ -3466,6 +3474,8 @@ def _overlay_png(sess, req, max_w=1500, quality=92, cells=None, bands=None):
         for _q in _band_qs:
             _bd.polygon(_q, fill=255)
         _mk2 = np.asarray(_bm) > 0
+        if _roi_u is not None:
+            _mk2 &= _roi_u
         if _mk2.any():
             _orig = np.asarray(work["rgb"]).astype(np.float32)
             base[_mk2] = _orig[_mk2] * 0.70 + np.array([255.0, 150.0, 40.0]) * 0.30
@@ -3484,6 +3494,10 @@ def _overlay_png(sess, req, max_w=1500, quality=92, cells=None, bands=None):
             _ld.line(list(_q) + [_q[0]], fill=(70, 225, 255, 166),
                      width=max(2, _lw * _SS), joint="curve")
         _ly = _ly.resize((base_w, base_h), Image.LANCZOS)
+        if _roi_u is not None:
+            _an = np.asarray(_ly).copy()
+            _an[..., 3] = (np.asarray(_ly)[..., 3].astype(np.uint16) * _roi_u).astype(np.uint8)
+            _ly = Image.fromarray(_an)
         im = Image.alpha_composite(im.convert("RGBA"), _ly).convert("RGB")
     dr = ImageDraw.Draw(im)
     lw = max(2, im.width // 700)
