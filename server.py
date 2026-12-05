@@ -65,7 +65,7 @@ MAX_ROI_PIXELS = 8_000_000
 
 # 算法版本：每次改动会影响判级数值的代码（吸色、容差、刀缝、判级阈值）就 +1。
 # 记录里存的是当时的版本，重开时能看出"数字为什么和存档不一样"。
-APP_VERSION = "3.0.61"      # 软件版本（发版时改；页面 <meta name="page-ver"> 与之不符就会提示刷新）
+APP_VERSION = "3.0.63"      # 软件版本（发版时改；页面 <meta name="page-ver"> 与之不符就会提示刷新）
 ALGO_VERSION = "2.17"      # 算法版本（改判级数值就 +1）
 
 app = FastAPI(title="百格分析", docs_url=None, redoc_url=None, openapi_url=None)
@@ -3375,10 +3375,12 @@ def _plain_png(sess, req, max_w=1500, quality=92):
     return buf.getvalue()
 
 
-def _overlay_png(sess, req, max_w=1500, quality=92):
+def _overlay_png(sess, req, max_w=1500, quality=92, cells=None, bands=None):
     """B 图：分析视图 —— 判定脱落的像素盖一层半透明红，其余保持原样。
 
     不描线、不写号（用户明确要求：只覆盖红色就行，蚂蚁线和块号都不要）。
+    grid / bands 给了（= 按标准百格的报告图）：再叠上画布上那套「橙色刀缝带 +
+    青色格线」，让报告的第二张图和界面上执行完框选看到的结果一致。
     返回 (jpeg, 每选区块明细) 供表格/报告使用。
     """
     work, view = _view_for(sess, req)
@@ -3393,6 +3395,7 @@ def _overlay_png(sess, req, max_w=1500, quality=92):
                                   _msig(rois_v), view.key)
 
     base = np.asarray(work["rgb"]).astype(np.float32)
+    _grid_mode = bool(cells or bands)      # 按标准百格：红层用画布那张覆盖图，不用开运算
     meta = []
     for ri, m in enumerate(masks):
         subc = np.zeros(labels.shape[:2], bool)
@@ -3402,7 +3405,8 @@ def _overlay_png(sess, req, max_w=1500, quality=92):
         subc &= m
         kept, *_ = cc.keep_mask(subc, k_view, req.mode,
                                 int(req.loc_tile), float(req.loc_factor))
-        base[kept] = base[kept] * 0.56 + np.array([235.0, 58.0, 58.0]) * 0.44   # 红覆盖
+        if not _grid_mode:
+            base[kept] = base[kept] * 0.56 + np.array([235.0, 58.0, 58.0]) * 0.44   # 红覆盖
         comps, rest = _components_fast(kept, 30, 240)
         tot = max(1, int(kept.sum()))
         bl = [{"i": bi, "area": int(ar), "share": 100.0 * ar / tot,
@@ -3412,7 +3416,60 @@ def _overlay_png(sess, req, max_w=1500, quality=92):
         meta.append({"blocks": bl, "rest": int(rest), "kept": int(kept.sum()),
                      "holes": nh, "hole_area": ha})
 
-    im = Image.fromarray(np.clip(base, 0, 255).astype(np.uint8)).convert("RGB")
+    im0 = None
+    if _grid_mode:
+        # 画布上显示的红色/绿色提示层就是 _build_overlay 出的那张 PNG（红色 = 露底，
+        # 绿色 = 漆膜，缩到 ≤1200 px、露底外扩 1 px 才看得见）。报告直接用同一张，
+        # 不用 cc.keep_mask 的开运算——那个会把 1~2 px 的细划痕整条抹掉，
+        # 结果就是"界面 6.2%、报告图上却几乎看不到红"。
+        try:
+            _side = _res_to_side(req.res, sess.full_img())
+            _url = _build_overlay(sess, work, samples, req.tol, req.purity, _side,
+                                  masks if rois_v else None, _msig(rois_v),
+                                  view=view if view.native else None,
+                                  full_size=(int(round(sess.size[0] * view.s6)),
+                                             int(round(sess.size[1] * view.s6))),
+                                  line_px=req.line_px, mode=getattr(req, "mode", "width"))
+            _k2 = _url.rsplit("/", 1)[-1].rsplit(".", 1)[0]
+            _pp = os.path.join(OVERLAYS, _k2 + ".png")
+            _lay = Image.open(_pp).convert("RGBA").resize(
+                (int(shape2[1]), int(shape2[0])), Image.BILINEAR)
+            im0 = Image.alpha_composite(Image.fromarray(
+                np.clip(base, 0, 255).astype(np.uint8)).convert("RGBA"), _lay).convert("RGB")
+            base = np.asarray(im0).astype(np.float32)
+        except Exception:
+            im0 = None
+
+    # ---- 按标准百格：把画布上那套刀缝带与格线也画进来（报告图 = 界面结果）
+    _band_qs, _cell_qs = [], []
+    for _b in (bands or []):
+        _q = _b.get("quad") if isinstance(_b, dict) else None
+        if _q and len(_q) >= 3:
+            _band_qs.append([view.to_view(p[0], p[1]) for p in _q])
+    for _c in (cells or []):
+        _q = _c.get("quad") if isinstance(_c, dict) else None
+        if _q and len(_q) >= 3:
+            _cell_qs.append([view.to_view(p[0], p[1]) for p in _q])
+    if _band_qs:
+        # 带内先贴回原图再上橙色（与画布一致）：红色不会从刀缝里透出来串成橙红
+        _bm = Image.new("L", (int(shape2[1]), int(shape2[0])), 0)
+        _bd = ImageDraw.Draw(_bm)
+        for _q in _band_qs:
+            _bd.polygon([(float(p[0]), float(p[1])) for p in _q], fill=255)
+        _mk = np.asarray(_bm) > 0
+        if _mk.any():
+            _orig = np.asarray(work["rgb"]).astype(np.float32)
+            base[_mk] = _orig[_mk] * 0.70 + np.array([255.0, 150.0, 40.0]) * 0.30
+
+    im = im0 if im0 is not None else Image.fromarray(np.clip(base, 0, 255).astype(np.uint8)).convert("RGB")
+    if _cell_qs:
+        _lay = Image.new("RGBA", im.size, (0, 0, 0, 0))
+        _ld = ImageDraw.Draw(_lay)
+        _lw2 = max(2, im.width // 500)
+        for _q in _cell_qs:
+            _ld.line([(float(p[0]), float(p[1])) for p in _q] + [(float(_q[0][0]), float(_q[0][1]))],
+                     fill=(70, 225, 255, 166), width=_lw2)
+        im = Image.alpha_composite(im.convert("RGBA"), _lay).convert("RGB")
     dr = ImageDraw.Draw(im)
     lw = max(2, im.width // 700)
     font = cc._pil_font(max(16, im.width // 60))
@@ -3483,7 +3540,8 @@ def _report_data(sess, req):
                 _area_s = _kept_s = _sub_s = 0.0
                 _cols_m = _rows_m = 0
                 _ks_g = []
-                for _mm in masks:
+                _cells_g, _bands_g = [], []
+                for _ri_g, _mm in enumerate(masks):
                     _yr, _xr = np.where(_mm)
                     if _xr.size == 0:
                         continue
@@ -3500,6 +3558,10 @@ def _report_data(sess, req):
                     if not _O.get("ok") or not (_O.get("cells") or []):
                         continue
                     _ok_g += 1
+                    for _c_g in (_O.get("cells") or []):
+                        _cells_g.append(dict(_c_g, roi=_ri_g))
+                    for _b_g in (_O.get("bands") or []):
+                        _bands_g.append(dict(_b_g, roi=_ri_g))
                     _cells_n += len(_O["cells"])
                     _area_s += float(_O["total"]["area"])
                     _kept_s += float(_O["total"]["kept"])
@@ -3512,6 +3574,8 @@ def _report_data(sess, req):
                 if _ok_g and _pc_g:
                     _G = {"ok": True, "n_cells": _cells_n, "cols": _cols_m, "rows": _rows_m,
                           "k_used": (sum(_ks_g) / len(_ks_g)) if _ks_g else float(view.len_out(k_view)),
+                          # 逐框的格子/刀带留一份：报告第二张图要照着它画，才能和界面对上
+                          "cells": _cells_g, "bands": _bands_g,
                           "total": {"pct": 100.0 * _sub_s / max(_area_s, 1e-6),
                                     "area": _area_s, "kept": _kept_s}}
             else:
@@ -3542,7 +3606,11 @@ def _report_data(sess, req):
                        "n_line": 0, "line_area": 0, "trans": 0, "thist": None,
                        "loc_med": None, "loc_alt_open": 0}
     img_a = _plain_png(sess, req)
-    img_b, blk = _overlay_png(sess, req)
+    # 按标准百格：第二张图要和界面执行完框选看到的一样——红色露底之外，
+    # 再叠橙色刀缝带 + 青色格线（几何来自上面同一套 _G，不是另算一遍）
+    _g_cells = (_G.get("cells") or []) if (req.mode == "grid" and grid_info) else []
+    _g_bands = (_G.get("bands") or []) if (req.mode == "grid" and grid_info) else []
+    img_b, blk = _overlay_png(sess, req, cells=_g_cells, bands=_g_bands)
     ok, why = _credibility(tot)
     role_name = {"coat": L("漆膜", "coating"), "sub": L("基材", "substrate"),
                  "ignore": L("忽略", "ignored")}
@@ -3700,14 +3768,23 @@ def _report_html(D):
                                             esc(L("A 原图（不加覆盖）", "A · original, no overlay"))),
         "<div class=\"fig\"><img alt=\"B\" src=\"data:image/jpeg;base64,%s\">"
         "<div class=\"t\">%s</div></div>" % (__import__("base64").b64encode(D["img_b"]).decode("ascii"),
-                                            esc(L("B 脱落判定（红=脱落）", "B · removal (red = removed)"))),
+                                            esc((L("B 标准百格（红=脱落 · 橙=刀缝带 · 青=格线）",
+                                                   "B · cross-cut (red = removed · orange = cut bands · cyan = cells)")
+                                                 if D.get("grid") else
+                                                 L("B 脱落判定（红=脱落）", "B · removal (red = removed)")))),
         "</div>",
-        "<div class=\"cap\">%s</div>" % esc(
+        "<div class=\"cap\">%s</div>" % esc((
+            L("A 是原图，不加任何覆盖；B 与界面上执行完框选后看到的一致：判定脱落的像素盖半透明红，"
+              "橙色是刀缝带（宽 %d px，已从分子分母里剔除），青色是识别出的格线。两图同尺度，可直接对照。",
+              "A is the untouched photo; B matches what the canvas shows after a grid run: removed pixels in "
+              "translucent red, orange = cut bands (%d px, excluded from both numerator and denominator), "
+              "cyan = detected cell edges. Same scale, so the two can be compared directly.", D["k"])
+            if D.get("grid") else
             L("A 是原图，不加任何覆盖；B 是把判定脱落的像素盖成半透明红（刻线刀缝 %d px 已剔除，"
               "所以刀缝不上色）。两图同尺度，可直接对照。",
               "A is the untouched photo; B tints the pixels judged as removed in translucent red (the %d px "
               "cut grooves are excluded first, so the grooves themselves are not tinted). Same scale, so the "
-              "two can be compared directly.", D["k"])),
+              "two can be compared directly.", D["k"]))),
         "<h2>%s</h2>" % esc(L("各选区结果", "Results per region")),
         "<table><thead><tr><th>%s</th><th>%s</th><th>ASTM</th><th>ISO</th><th>%s</th><th>%s</th>"
         "<th>%s</th><th>%s</th><th>%s</th><th>%s</th></tr></thead><tbody>"
@@ -3806,7 +3883,10 @@ def _report_pdf(D):
     hs = []
     for i, (buf, cap) in enumerate((
             (D["img_a"], L("A 原图（不加覆盖）", "A · original, no overlay")),
-            (D["img_b"], L("B 脱落判定（红=脱落）", "B · removal (red = removed)")))):
+            (D["img_b"], (L("B 标准百格（红=脱落 · 橙=刀缝带 · 青=格线）",
+                            "B · cross-cut (red/orange/cyan)")
+                          if D.get("grid") else
+                          L("B 脱落判定（红=脱落）", "B · removal (red = removed)"))))):
         im = Image.open(io.BytesIO(buf))
         h = iw * im.height / max(1, im.width)
         w_use = iw
@@ -3826,11 +3906,17 @@ def _report_pdf(D):
     pdf.set_y(ya + max(hs) + 5.5)
     pdf.set_text_color(*mut)
     pdf.set_font("wqy", "", 6.8)
-    pdf.multi_cell(W, 3.6, L("A 是原图，不加覆盖；B 把判定脱落的像素盖成半透明红（刻线刀缝 %d px 已先剔除，"
-                             "刀缝本身不上色）。两图同尺度，可直接对照。",
-                             "A is the untouched photo; B tints the pixels judged as removed in translucent "
-                             "red (the %d px cut grooves are excluded first, so the grooves are not tinted). "
-                             "Same scale, so the two can be compared directly.", D["k"]))
+    pdf.multi_cell(W, 3.6, (L("A 是原图，不加覆盖；B 与界面上执行完框选后看到的一致：脱落像素盖半透明红，"
+                              "橙色是刀缝带（宽 %d px，已从分子分母里剔除），青色是识别出的格线。两图同尺度，可直接对照。",
+                              "A is the untouched photo; B matches the canvas after a grid run: removed pixels in "
+                              "translucent red, orange = cut bands (%d px, excluded from both sides), cyan = cell "
+                              "edges. Same scale, so the two can be compared directly.", D["k"])
+                            if D.get("grid") else
+                            L("A 是原图，不加覆盖；B 把判定脱落的像素盖成半透明红（刻线刀缝 %d px 已先剔除，"
+                              "刀缝本身不上色）。两图同尺度，可直接对照。",
+                              "A is the untouched photo; B tints the pixels judged as removed in translucent "
+                              "red (the %d px cut grooves are excluded first, so the grooves are not tinted). "
+                              "Same scale, so the two can be compared directly.", D["k"])))
     pdf.ln(1)
 
     def table(head, rows, widths, aligns, total_row=False):
