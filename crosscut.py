@@ -63,18 +63,49 @@ ROLE_NAME = {ROLE_COAT: "漆膜", ROLE_SUB: "基材", ROLE_IGN: "忽略"}
 # --------------------------------------------------------------------------
 # 颜色与分级
 # --------------------------------------------------------------------------
+_SRGB_LUT = None
+
+
+def _srgb_lut():
+    """sRGB 反 gamma 的 256 项查找表（uint8 输入只有 256 种可能，LUT 与原公式数学等价）。"""
+    global _SRGB_LUT
+    if _SRGB_LUT is None:
+        v = np.arange(256, dtype=np.float64) / 255.0
+        _SRGB_LUT = np.where(v > 0.04045, ((v + 0.055) / 1.055) ** 2.4, v / 12.92).astype(np.float32)
+    return _SRGB_LUT
+
+
+_LAB_M = np.array([[0.4124564, 0.3575761, 0.1804375],
+                   [0.2126729, 0.7151522, 0.0721750],
+                   [0.0193339, 0.1191920, 0.9503041]], np.float32)
+_LAB_WP = np.array([0.95047, 1.0, 1.08883], np.float32)
+_LAB_D = 6.0 / 29.0
+
+
 def rgb_to_lab(rgb):
-    """rgb: (...,3) uint8/float -> Lab float32"""
-    c = np.asarray(rgb, dtype=np.float32) / 255.0
-    c = np.where(c > 0.04045, ((c + 0.055) / 1.055) ** 2.4, c / 12.92)
-    m = np.array([[0.4124564, 0.3575761, 0.1804375],
-                  [0.2126729, 0.7151522, 0.0721750],
-                  [0.0193339, 0.1191920, 0.9503041]], np.float32)
-    xyz = c @ m.T
-    wp = np.array([0.95047, 1.0, 1.08883], np.float32)
-    t = xyz / wp
-    d = 6.0 / 29.0
-    f = np.where(t > d ** 3, np.cbrt(np.maximum(t, 1e-12)), t / (3 * d * d) + 4.0 / 29.0)
+    """rgb: (...,3) uint8/float -> Lab float32
+
+    uint8 走 256 项 LUT：`(c/255)**2.4` 的输入只有 256 个可能值，查表与逐元素算数学等价
+    （只剩 float32 舍入，最大 9e-5 Lab）。6 MP 实测 1.02 s → 0.39 s。
+    浮点输入（吸色样本 `_sample_labs`）仍走原公式。
+    """
+    a = np.asarray(rgb)
+    if a.dtype == np.uint8:
+        c = _srgb_lut()[a]
+    else:
+        c = a.astype(np.float32) / 255.0
+        c = np.where(c > 0.04045, ((c + 0.055) / 1.055) ** 2.4, c / 12.92)
+    if c.ndim >= 2 and c.shape[-1] == 3:
+        shp = c.shape
+        xyz = (c.reshape(-1, 3) @ _LAB_M.T).reshape(shp)      # 一次 BLAS 矩阵乘
+    else:
+        xyz = c @ _LAB_M.T
+    t = xyz / _LAB_WP
+    f = np.empty_like(t)
+    np.cbrt(t, out=f)                                        # 先全算，再把暗部线性段盖回去
+    small = t <= _LAB_D ** 3
+    if small.any():
+        f[small] = t[small] / (3 * _LAB_D * _LAB_D) + 4.0 / 29.0
     return np.stack([116 * f[..., 1] - 16,
                      500 * (f[..., 0] - f[..., 1]),
                      200 * (f[..., 1] - f[..., 2])], axis=-1).astype(np.float32)
