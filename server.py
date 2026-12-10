@@ -53,6 +53,9 @@ os.makedirs(OVERLAYS, exist_ok=True)
 
 MAX_UPLOAD_MB = 60
 MAX_PIXELS = 40_000_000
+# 解码硬上限：超了直接拒。PIL 自己要到 179 MP 才报错，而 89~179 MP 这段只是告警、
+# 照样把整张图解出来（144 MP 的 RGBA 缓冲 ≈ 430 MB），一张几百 KB 的纯色 PNG 就能把内存打满。
+MAX_DECODE_PIXELS = 120_000_000
 MAX_ANALYSIS_PIXELS = 6_000_000   # 分析图最多这么多像素（≈3000×2000）。实测 3.5 MP → 6 MP 时
                                   # “厚于 7px 的成片脱落”会被少算 15~20%，6 MP 之后基本不变
 WORK_MAX_DEFAULT = 1800
@@ -65,7 +68,7 @@ MAX_ROI_PIXELS = 8_000_000
 
 # 算法版本：每次改动会影响判级数值的代码（吸色、容差、刀缝、判级阈值）就 +1。
 # 记录里存的是当时的版本，重开时能看出"数字为什么和存档不一样"。
-APP_VERSION = "3.0.66"      # 软件版本（发版时改；页面 <meta name="page-ver"> 与之不符就会提示刷新）
+APP_VERSION = "3.0.67"      # 软件版本（发版时改；页面 <meta name="page-ver"> 与之不符就会提示刷新）
 ALGO_VERSION = "2.17"      # 算法版本（改判级数值就 +1）
 
 app = FastAPI(title="百格分析", docs_url=None, redoc_url=None, openapi_url=None)
@@ -988,19 +991,39 @@ def _new_session_from_bytes(raw: bytes, filename: str):
     note = {}
     fname = (filename or "").lower()
     is_dng = fname.endswith((".dng", ".raw", ".cr2", ".nef", ".arw"))
-    if is_dng:
-        im = _decode_dng(raw, note)
-    else:
+    im = None
+    if not is_dng:
         try:
             im = Image.open(io.BytesIO(raw))
-            im = ImageOps.exif_transpose(im).convert("RGB")
+        except Image.DecompressionBombError:
+            raise HTTPException(400, L("这张图超过 %d MP，服务器不接受解码（请先缩到长边 6000 左右再传）",
+                                       "This image is over %d MP and will not be decoded here — downscale it "
+                                       "to about 6000 px on the long side first",
+                                       int((Image.MAX_IMAGE_PIXELS or 0) * 2 / 1e6)))
         except Exception:
-            if raw[:4] == b"II*\x00" or raw[:4] == b"MM\x00*":
-                im = _decode_dng(raw, note)
-            else:
-                raise HTTPException(400, L("图片读不出来（既不是常见图片，也不是 DNG）",
-                                   "Cannot read this image (neither a common image format nor DNG)"))
-    orig_size = im.size                     # 存档前的原始尺寸（用来告诉用户“缩过没有”）
+            im = None
+    if im is None:                                    # 不是常见位图（或读不出来）→ 按 DNG 再试一次
+        if is_dng or raw[:4] == b"II*\x00" or raw[:4] == b"MM\x00*":
+            im = _decode_dng(raw, note)
+            orig_size = im.size
+        else:
+            raise HTTPException(400, L("图片读不出来（既不是常见图片，也不是 DNG）",
+                               "Cannot read this image (neither a common image format nor DNG)"))
+    else:
+        # 先看文件头里的尺寸，再决定解码多少：旧顺序是「先 transpose+convert、后判 40 MP」，
+        # 89~179 MP 这一段 PIL 只告警、照样整张解码，一张几百 KB 的纯色 PNG 就能把内存打满
+        w0, h0 = im.size
+        if w0 * h0 > MAX_DECODE_PIXELS:
+            raise HTTPException(400, L("这张图 %d MP，超过服务器解码上限 %d MP；请先缩到长边 6000 左右再传"
+                                       "（分析本来就是按这个尺寸算的）",
+                                       "This image is %d MP, over the server's %d MP decode limit — downscale "
+                                       "to about 6000 px on the long side first (analysis uses that size anyway)",
+                                       w0 * h0 // 1_000_000, MAX_DECODE_PIXELS // 1_000_000))
+        if w0 * h0 > MAX_PIXELS:
+            im.draft("RGB", (6000, 6000))     # 只有 JPEG 真会降：让解码器直接按 1/2、1/4 出图
+        im = ImageOps.exif_transpose(im)
+        orig_size = (w0, h0)                  # 存档前的原始尺寸（文件头口径，用来告诉用户“缩过没有”）
+        im = im.convert("RGB")
     if im.size[0] * im.size[1] > MAX_PIXELS:
         im.thumbnail((6000, 6000), Image.LANCZOS)
         note["shrunk"] = {"from": [orig_size[0], orig_size[1]], "to": [im.size[0], im.size[1]]}
@@ -1036,7 +1059,8 @@ def _new_session_from_bytes(raw: bytes, filename: str):
 
 CHUNK_DIR = os.path.join(UPLOADS, "_chunks")
 CHUNK_MAX_BYTES = 4 * 1024 * 1024      # 单片硬上限；前端用 400 KB，给反代留余量
-CHUNK_KEEP_S = 3 * 3600
+CHUNK_KEEP_S = 3 * 3600                # 半途而废的分片目录保留多久（_cleanup 里按它清）
+CHUNK_MAX_PARTS = 512                  # 片数上限：60 MB / 400 KB 只要 150 片，留足余量
 
 
 def _chunk_uid_ok(uid: str) -> bool:
@@ -1054,6 +1078,8 @@ async def upload_chunk(request: Request, uid: str, idx: int, total: int, name: s
         raise HTTPException(400, L("上传号不合法", "Invalid upload id"))
     if idx < 0 or total <= 0 or idx >= total:
         raise HTTPException(400, L("分片序号不合法", "Invalid chunk index"))
+    if total > CHUNK_MAX_PARTS:
+        raise HTTPException(400, L("分片数太多（%d 片）", "Too many chunks (%d)", total))
     raw = await request.body()
     if not raw:
         raise HTTPException(400, L("空分片", "Empty chunk"))
@@ -1061,6 +1087,18 @@ async def upload_chunk(request: Request, uid: str, idx: int, total: int, name: s
         raise HTTPException(413, L("单片太大（%d 字节）", "Chunk too large (%d bytes)", len(raw)))
     d = os.path.join(CHUNK_DIR, uid)
     os.makedirs(d, exist_ok=True)
+    # 累计上限：finish 之前也不能让人一直往里写。以前只在 finish 里判总大小，
+    # 单个 uid 可以先往盘里塞几个 GB，最后一步才被拒
+    used = 0
+    for nm in os.listdir(d):
+        if nm.endswith(".part") or nm.endswith(".part.tmp"):
+            try:
+                used += os.path.getsize(os.path.join(d, nm))
+            except OSError:
+                pass
+    if used + len(raw) > MAX_UPLOAD_MB * 1024 * 1024:
+        raise HTTPException(413, L("分片累计超过 %d MB，传不了这么大的图", "Chunks add up to more than %d MB",
+                                   MAX_UPLOAD_MB))
     tmp = os.path.join(d, "%05d.part" % idx)
     with open(tmp + ".tmp", "wb") as f:
         f.write(raw)
@@ -1081,6 +1119,18 @@ def upload_finish(body: dict):
     parts = sorted(x for x in os.listdir(d) if x.endswith(".part"))
     if not parts:
         raise HTTPException(400, L("一个分片都没收到", "No chunk received at all"))
+    sizes = []
+    for nm in parts:
+        try:
+            sizes.append(os.path.getsize(os.path.join(d, nm)))
+        except OSError:
+            sizes.append(0)
+    # 先量再读：以前是「全部读进内存、拼完、再判 60 MB」，超了那一步已经把 GB 级数据装进内存了
+    if sum(sizes) > MAX_UPLOAD_MB * 1024 * 1024:
+        shutil.rmtree(d, ignore_errors=True)     # 拼不成的分片没有第二次机会，当场清掉，别留一坨在盘上
+        raise HTTPException(413, L("拼起来 %.0f MB，超过 %d MB 上限",
+                                   "Assembled file is %.0f MB, over the %d MB limit",
+                                   sum(sizes) / 1e6, MAX_UPLOAD_MB))
     buf = bytearray()
     for i, nm in enumerate(parts):
         if nm != "%05d.part" % i:
@@ -6155,6 +6205,15 @@ def _cleanup():
                 p = os.path.join(OVERLAYS, name)
                 if now - os.path.getmtime(p) > 6 * 3600:
                     os.remove(p)
+            # 半途而废的分片目录（上传断了、用户关页面了）按 CHUNK_KEEP_S 清；
+            # 这个常量以前定义了没人用，孤儿分片全靠 _chunks 目录自身超 24 h 被顺带删
+            try:
+                for name in os.listdir(CHUNK_DIR):
+                    p = os.path.join(CHUNK_DIR, name)
+                    if os.path.isdir(p) and now - os.path.getmtime(p) > CHUNK_KEEP_S:
+                        shutil.rmtree(p, ignore_errors=True)
+            except Exception:
+                pass
             with SESS_LOCK:
                 for sid, s in list(SESSIONS.items()):
                     idle = now - s.touch
