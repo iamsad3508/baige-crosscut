@@ -68,7 +68,7 @@ MAX_ROI_PIXELS = 8_000_000
 
 # 算法版本：每次改动会影响判级数值的代码（吸色、容差、刀缝、判级阈值）就 +1。
 # 记录里存的是当时的版本，重开时能看出"数字为什么和存档不一样"。
-APP_VERSION = "3.0.69"      # 软件版本（发版时改；页面 <meta name="page-ver"> 与之不符就会提示刷新）
+APP_VERSION = "3.0.67"      # 软件版本（发版时改；页面 <meta name="page-ver"> 与之不符就会提示刷新）
 ALGO_VERSION = "2.17"      # 算法版本（改判级数值就 +1）
 
 app = FastAPI(title="百格分析", docs_url=None, redoc_url=None, openapi_url=None)
@@ -154,7 +154,6 @@ class Session:
         self._cls = None          # (key, best, mind, t)
         self._kept_cache = None   # (sig, k_view, mode, [(r0,r1,c0,c1, kept), ...]) 供 /api/blocks 复用
         self._hist_cache = None   # (sig, tol, purity, vkey, thist_tot)
-        self._knee_cache = None   # (ckey, rows) —— 自动定刀缝的整条曲线，与刀缝宽无关，可复用
         self.lock = threading.RLock()
         self.touch = time.time()
 
@@ -580,12 +579,7 @@ def _paste_codes(codes, labels, view, mask, a, bx, by, roles, sub_code=1):
 
 def _cheb_dist(mask: np.ndarray, kmax: int = 24) -> np.ndarray:
     """棋盘距离变换（= 逐层 3×3 腐蚀的次数），与 cc.thickness_map 的结果逐像素相同，
-    但快 15~20 倍：cc 那版每次腐蚀都要过一次 PIL 滤镜。
-
-    别换成 scipy 的 `distance_transform_cdt`：它在数组边界上把「外面」当背景，
-    这里当无穷远（数组外面没有像素就不该有背景）。实测 300×200 随机掩膜有 23 个
-    边界像素差 1，补 padding 也纠不回来——而露底厚度正好靠这个距离，边界又常是刀缝。
-    """
+    但快 15~20 倍：cc 那版每次腐蚀都要过一次 PIL 滤镜。"""
     INF = np.int16(kmax + 1)
     d = np.where(mask, INF, np.int16(0)).astype(np.int16)
     h = d.shape[0]
@@ -986,39 +980,56 @@ async def upload(file: UploadFile = File(...)):
     return _new_session_from_bytes(raw, file.filename or "photo.jpg")
 
 
-def _exif_rot(raw: bytes) -> int:
-    """EXIF 里的 orientation（1 = 正常）。直接扫原始字节里那一个 EXIF 块，不解码像素。
-
-    别改成 `im.getexif()`：Pillow 读 PNG 的 EXIF 时要过完所有块，实际等于把整张图解码一遍
-    —— 27 MP / 19 MB 的 PNG 实测 **0.99 s**，只为拿 orientation 这一个字节。
-    JPEG 的 APP1 一定在 SOS(0xFFDA) 之前、PNG 的 eXIf 一定在 IDAT 之前，所以只在文件头里找，
-    不会误命中压缩数据里偶然出现的同样字节。
-    """
-    try:
-        if raw[:8] == b"\x89PNG\r\n\x1a\n":
-            end = raw.find(b"IDAT")
-            blob = raw[: end if end > 0 else 4096]
-            j = blob.find(b"eXIf")
-            if j < 4:                                   # eXIf 前面要留 4 字节长度字段
-                return 1
-            tiff = blob[j + 4: j + 4 + int.from_bytes(blob[j - 4: j], "big")]
+def _new_session_from_bytes(raw: bytes, filename: str):
+    """把一份完整的图片字节装进新会话。分片上传（/api/upload/finish）也走这里，保证两条路完全一致。"""
+    if len(raw) > MAX_UPLOAD_MB * 1024 * 1024:
+        raise HTTPException(413, L("文件超过 %d MB", "File exceeds %d MB", MAX_UPLOAD_MB))
+    sid = secrets.token_urlsafe(9)
+    d = os.path.join(UPLOADS, sid)
+    os.makedirs(d, exist_ok=True)
+    path = os.path.join(d, "orig.png")      # 分析源图：无损，避免 q95 再编码漂移
+    note = {}
+    fname = (filename or "").lower()
+    is_dng = fname.endswith((".dng", ".raw", ".cr2", ".nef", ".arw"))
+    im = None
+    if not is_dng:
+        try:
+            im = Image.open(io.BytesIO(raw))
+        except Image.DecompressionBombError:
+            raise HTTPException(400, L("这张图超过 %d MP，服务器不接受解码（请先缩到长边 6000 左右再传）",
+                                       "This image is over %d MP and will not be decoded here — downscale it "
+                                       "to about 6000 px on the long side first",
+                                       int((Image.MAX_IMAGE_PIXELS or 0) * 2 / 1e6)))
+        except Exception:
+            im = None
+    if im is None:                                    # 不是常见位图（或读不出来）→ 按 DNG 再试一次
+        if is_dng or raw[:4] == b"II*\x00" or raw[:4] == b"MM\x00*":
+            im = _decode_dng(raw, note)
+            orig_size = im.size
         else:
-            end = raw.find(b"\xff\xda")
-            blob = raw[: end if end > 0 else 4096]
-            i = blob.find(b"Exif\x00\x00")
-            if i < 0:
-                return 1
-            tiff = blob[i + 6: i + 6 + 65536]
-        ex = Image.Exif()
-        ex.load(tiff)
-        return int(ex.get(274) or 1)
-    except Exception:
-        return 1
-
-
-def _register_session(sess, note: dict):
-    """把会话挂进池子（挤掉最久没用的那张），并生成上传响应。"""
-    sid = sess.id
+            raise HTTPException(400, L("图片读不出来（既不是常见图片，也不是 DNG）",
+                               "Cannot read this image (neither a common image format nor DNG)"))
+    else:
+        # 先看文件头里的尺寸，再决定解码多少：旧顺序是「先 transpose+convert、后判 40 MP」，
+        # 89~179 MP 这一段 PIL 只告警、照样整张解码，一张几百 KB 的纯色 PNG 就能把内存打满
+        w0, h0 = im.size
+        if w0 * h0 > MAX_DECODE_PIXELS:
+            raise HTTPException(400, L("这张图 %d MP，超过服务器解码上限 %d MP；请先缩到长边 6000 左右再传"
+                                       "（分析本来就是按这个尺寸算的）",
+                                       "This image is %d MP, over the server's %d MP decode limit — downscale "
+                                       "to about 6000 px on the long side first (analysis uses that size anyway)",
+                                       w0 * h0 // 1_000_000, MAX_DECODE_PIXELS // 1_000_000))
+        if w0 * h0 > MAX_PIXELS:
+            im.draft("RGB", (6000, 6000))     # 只有 JPEG 真会降：让解码器直接按 1/2、1/4 出图
+        im = ImageOps.exif_transpose(im)
+        orig_size = (w0, h0)                  # 存档前的原始尺寸（文件头口径，用来告诉用户“缩过没有”）
+        im = im.convert("RGB")
+    if im.size[0] * im.size[1] > MAX_PIXELS:
+        im.thumbnail((6000, 6000), Image.LANCZOS)
+        note["shrunk"] = {"from": [orig_size[0], orig_size[1]], "to": [im.size[0], im.size[1]]}
+    im.save(path, "PNG", compress_level=3)   # level 3：比 6 快 3 倍，体积只大 ~10%
+    name = (filename or "photo.jpg").strip()
+    sess = Session(sid, name, path, im.size, orig_size=orig_size)
     with SESS_LOCK:
         while len(SESSIONS) >= MAX_SESSIONS:
             old = min(SESSIONS.values(), key=lambda s: s.touch)
@@ -1044,69 +1055,6 @@ def _register_session(sess, note: dict):
         if note.get("raw_msg"):
             meta["note"] = note["raw_msg"] + (("｜" + meta["note"]) if meta.get("note") else "")
     return meta
-
-
-def _new_session_from_bytes(raw: bytes, filename: str):
-    """把一份完整的图片字节装进新会话。分片上传（/api/upload/finish）也走这里，保证两条路完全一致。"""
-    if len(raw) > MAX_UPLOAD_MB * 1024 * 1024:
-        raise HTTPException(413, L("文件超过 %d MB", "File exceeds %d MB", MAX_UPLOAD_MB))
-    sid = secrets.token_urlsafe(9)
-    d = os.path.join(UPLOADS, sid)
-    os.makedirs(d, exist_ok=True)
-    note = {}
-    fname = (filename or "").lower()
-    is_dng = fname.endswith((".dng", ".raw", ".cr2", ".nef", ".arw"))
-    name = (filename or "photo.jpg").strip()
-    im = None
-    if not is_dng:
-        try:
-            im = Image.open(io.BytesIO(raw))
-        except Image.DecompressionBombError:
-            raise HTTPException(400, L("这张图超过 %d MP，服务器不接受解码（请先缩到长边 6000 左右再传）",
-                                       "This image is over %d MP and will not be decoded here — downscale it "
-                                       "to about 6000 px on the long side first",
-                                       int((Image.MAX_IMAGE_PIXELS or 0) * 2 / 1e6)))
-        except Exception:
-            im = None
-    if im is None:                                    # 不是常见位图（或读不出来）→ 按 DNG 再试一次
-        if is_dng or raw[:4] == b"II*\x00" or raw[:4] == b"MM\x00*":
-            im = _decode_dng(raw, note)
-            orig_size = im.size
-            path = os.path.join(d, "orig.png")
-        else:
-            raise HTTPException(400, L("图片读不出来（既不是常见图片，也不是 DNG）",
-                               "Cannot read this image (neither a common image format nor DNG)"))
-    else:
-        # 先看文件头里的尺寸，再决定解码多少：旧顺序是「先 transpose+convert、后判 40 MP」，
-        # 89~179 MP 这一段 PIL 只告警、照样整张解码，一张几百 KB 的纯色 PNG 就能把内存打满
-        w0, h0 = im.size
-        if w0 * h0 > MAX_DECODE_PIXELS:
-            raise HTTPException(400, L("这张图 %d MP，超过服务器解码上限 %d MP；请先缩到长边 6000 左右再传"
-                                       "（分析本来就是按这个尺寸算的）",
-                                       "This image is %d MP, over the server's %d MP decode limit — downscale "
-                                       "to about 6000 px on the long side first (analysis uses that size anyway)",
-                                       w0 * h0 // 1_000_000, MAX_DECODE_PIXELS // 1_000_000))
-        fmt = (getattr(im, "format", "") or "").upper()
-        # 原字节直存：PNG/JPEG + 不用缩图 + 不用转正。事后 cc.load_image 解出来的像素与
-        # 「解码→转正→重编码 PNG」逐位相同（12.5 MP PNG 与 4000×3000 JPEG 都验过），
-        # 省掉一次整图解码和一次 PNG 编码（12.5 MP 实测 3.81 → 1.69 s，27 MP 6.29 → 1.9 s）。
-        # 扩展名必须跟着真实格式走：records 里 view.jpg 按 image/jpeg 发，写错就被 nosniff 挡掉。
-        if fmt in ("PNG", "JPEG") and w0 * h0 <= MAX_PIXELS and _exif_rot(raw) == 1:
-            path = os.path.join(d, "orig.png" if fmt == "PNG" else "orig.jpg")
-            with open(path, "wb") as f:
-                f.write(raw)
-            return _register_session(Session(sid, name, path, (w0, h0), orig_size=(w0, h0)), note)
-        if w0 * h0 > MAX_PIXELS:
-            im.draft("RGB", (6000, 6000))     # 只有 JPEG 真会降：让解码器直接按 1/2、1/4 出图
-        im = ImageOps.exif_transpose(im)
-        orig_size = (w0, h0)                  # 存档前的原始尺寸（文件头口径，用来告诉用户“缩过没有”）
-        im = im.convert("RGB")
-        path = os.path.join(d, "orig.png")
-    if im.size[0] * im.size[1] > MAX_PIXELS:
-        im.thumbnail((6000, 6000), Image.LANCZOS)
-        note["shrunk"] = {"from": [orig_size[0], orig_size[1]], "to": [im.size[0], im.size[1]]}
-    im.save(path, "PNG", compress_level=3)   # level 3：比 6 快 3 倍，体积只大 ~10%
-    return _register_session(Session(sid, name, path, im.size, orig_size=orig_size), note)
 
 
 CHUNK_DIR = os.path.join(UPLOADS, "_chunks")
@@ -2467,86 +2415,74 @@ def knee(req: KneeReq):
                                                 _msig(rois_v), view.key)
         shape2 = labels.shape[:2]
         masks = _masks(shape2, rois_v) if rois_v else [np.ones(shape2, bool)]
+        pieces = []
+        for m in masks:
+            rr = np.flatnonzero(m.any(1))
+            cc_ = np.flatnonzero(m.any(0))
+            if not rr.size or not cc_.size:
+                pieces.append(None)
+                continue
+            r0, r1, c0, c1 = rr[0], rr[-1] + 1, cc_[0], cc_[-1] + 1
+            mb = m[r0:r1, c0:c1]
+            subc = np.zeros(mb.shape, bool)
+            coat = 0
+            for j, role in enumerate(roles):
+                blk = (labels[r0:r1, c0:c1] == j)
+                if role == cc.ROLE_SUB:
+                    subc |= blk
+                elif role == cc.ROLE_COAT:
+                    coat += int(blk[mb].sum())
+            subc &= mb
+            # 一次距离变换同时预计算：
+            # 1) _dist = _cheb_dist(subc)（腐蚀用 edge pad，避免选区边界产生假细缝）
+            # 2) _dist_max_k = _cheb_dist(eroded) 无需重复算；但在做 _sq_max 前可以提前算好每档
+            #    或用膨胀距离变换：cc._sq_max(eroded, kv_odd) 等价于 ~(_cheb_dist(~eroded, rad+1) > rad) 或直接调用 fast _sq_max
+            _max_kv = max(1, int(round(view.len_in(max(3, min(int(req.k_max), 24))))))
+            _r_max = (_max_kv if _max_kv % 2 == 1 else _max_kv + 1) // 2 + 2
+            _pad = _r_max
+            _subp = np.pad(subc, ((_pad, _pad), (_pad, _pad)), mode="edge")
+            _distp = _cheb_dist(_subp, _r_max)
+            _dist = _distp[_pad:-_pad, _pad:-_pad]
+            pieces.append((subc, _dist, coat + int(subc.sum())))
         k_max = max(3, min(int(req.k_max), 24))
-        # 曲线只取决于「哪些像素被判成露底」+ 选区 + 视图 + 档位参数，与刀缝宽无关：
-        # 缓存它，重开记录 / 切走判法再切回来 / 改完容差再改回来，都不用把 8 档重扫（实测 4.5 s → 0）
-        ckey = (tuple((tuple(s["rgb"]), s["role"]) for s in samples),
-                round(float(req.tol), 4), round(float(req.purity), 4),
-                _msig(rois_v), view.key, k_max, int(req.min_area), int(req.max_blocks))
-        rows = None
-        with sess.lock:
-            if getattr(sess, "_knee_cache", None) and sess._knee_cache[0] == ckey:
-                rows = list(sess._knee_cache[1])
-        if rows is None:
-            pieces = []
-            for m in masks:
-                rr = np.flatnonzero(m.any(1))
-                cc_ = np.flatnonzero(m.any(0))
-                if not rr.size or not cc_.size:
-                    pieces.append(None)
+        # 直接按界面口径（wire px = 滑块上的整数）扫，前端拿到就能用；
+        # 视图 px 由 len_in 换算，相邻整数 wire 值有时落在同一视图档，复用上一个结果。
+        rows = []
+        cache = {}
+        for kw in range(1, k_max + 1):
+            kv = max(1, int(round(view.len_in(kw))))
+            kv_odd = kv if (kv <= 1 or kv % 2 == 1) else (kv + 1)
+            if kv_odd in cache:
+                r0 = cache[kv_odd]
+                rows.append({"k": kw, "k_view": kv, "pct": r0["pct"], "n": r0["n"]})
+                continue
+            num = den = 0
+            nb = 0
+            rad = kv_odd // 2
+            for p in pieces:
+                if p is None:
                     continue
-                r0, r1, c0, c1 = rr[0], rr[-1] + 1, cc_[0], cc_[-1] + 1
-                mb = m[r0:r1, c0:c1]
-                subc = np.zeros(mb.shape, bool)
-                coat = 0
-                for j, role in enumerate(roles):
-                    blk = (labels[r0:r1, c0:c1] == j)
-                    if role == cc.ROLE_SUB:
-                        subc |= blk
-                    elif role == cc.ROLE_COAT:
-                        coat += int(blk[mb].sum())
-                subc &= mb
-                # 一次距离变换同时预计算：
-                # 1) _dist = _cheb_dist(subc)（腐蚀用 edge pad，避免选区边界产生假细缝）
-                # 2) _dist_max_k = _cheb_dist(eroded) 无需重复算；但在做 _sq_max 前可以提前算好每档
-                #    或用膨胀距离变换：cc._sq_max(eroded, kv_odd) 等价于 ~(_cheb_dist(~eroded, rad+1) > rad) 或直接调用 fast _sq_max
-                _max_kv = max(1, int(round(view.len_in(max(3, min(int(req.k_max), 24))))))
-                _r_max = (_max_kv if _max_kv % 2 == 1 else _max_kv + 1) // 2 + 2
-                _pad = _r_max
-                _subp = np.pad(subc, ((_pad, _pad), (_pad, _pad)), mode="edge")
-                _distp = _cheb_dist(_subp, _r_max)
-                _dist = _distp[_pad:-_pad, _pad:-_pad]
-                pieces.append((subc, _dist, coat + int(subc.sum())))
-            # 直接按界面口径（wire px = 滑块上的整数）扫，前端拿到就能用；
-            # 视图 px 由 len_in 换算，相邻整数 wire 值有时落在同一视图档，复用上一个结果。
-            rows = []
-            cache = {}
-            for kw in range(1, k_max + 1):
-                kv = max(1, int(round(view.len_in(kw))))
-                kv_odd = kv if (kv <= 1 or kv % 2 == 1) else (kv + 1)
-                if kv_odd in cache:
-                    r0 = cache[kv_odd]
-                    rows.append({"k": kw, "k_view": kv, "pct": r0["pct"], "n": r0["n"]})
-                    continue
-                num = den = 0
-                nb = 0
-                rad = kv_odd // 2
-                for p in pieces:
-                    if p is None:
-                        continue
-                    subc, dist, d = p
-                    if kv_odd <= 1:
-                        kept = subc
+                subc, dist, d = p
+                if kv_odd <= 1:
+                    kept = subc
+                else:
+                    eroded = dist > rad
+                    if not eroded.any():
+                        kept = eroded
                     else:
-                        eroded = dist > rad
-                        if not eroded.any():
-                            kept = eroded
-                        else:
-                            # 膨胀也改用距离变换（与 _sq_max 逐像素等价，对大 k 快 3~5 倍）
-                            ep = np.pad(eroded, ((rad, rad), (rad, rad)), mode="edge")
-                            kept = (_cheb_dist(~ep, rad + 1)[rad:-rad, rad:-rad] <= rad)
-                    # 必须和 /api/blocks 用同一个连通域实现（8 邻域），否则这里的块数
-                    # 会和「块确认」页的数字对不上（4 邻域会把斜向相接的块拆成两个）
-                    cps = _components_fast(kept, int(req.min_area), int(req.max_blocks))[0]
-                    nb += len(cps)
-                    num += int(kept.sum())
-                    den += d
-                r0 = {"k": kw, "k_view": kv,
-                      "pct": round(100.0 * num / den, 3) if den else 0.0, "n": nb}
-                cache[kv_odd] = r0
-                rows.append(r0)
-            with sess.lock:
-                sess._knee_cache = (ckey, list(rows))
+                        # 膨胀也改用距离变换（与 _sq_max 逐像素等价，对大 k 快 3~5 倍）
+                        ep = np.pad(eroded, ((rad, rad), (rad, rad)), mode="edge")
+                        kept = (_cheb_dist(~ep, rad + 1)[rad:-rad, rad:-rad] <= rad)
+                # 必须和 /api/blocks 用同一个连通域实现（8 邻域），否则这里的块数
+                # 会和「块确认」页的数字对不上（4 邻域会把斜向相接的块拆成两个）
+                cps = _components_fast(kept, int(req.min_area), int(req.max_blocks))[0]
+                nb += len(cps)
+                num += int(kept.sum())
+                den += d
+            r0 = {"k": kw, "k_view": kv,
+                  "pct": round(100.0 * num / den, 3) if den else 0.0, "n": nb}
+            cache[kv_odd] = r0
+            rows.append(r0)
 
     # 判据一（area）：把「k 降 1 → 露底涨多少」排成台阶，取最后一个显著台阶所在那一档。
     best_a, why_a, steps = None, "", []
