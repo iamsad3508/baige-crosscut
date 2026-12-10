@@ -68,7 +68,7 @@ MAX_ROI_PIXELS = 8_000_000
 
 # 算法版本：每次改动会影响判级数值的代码（吸色、容差、刀缝、判级阈值）就 +1。
 # 记录里存的是当时的版本，重开时能看出"数字为什么和存档不一样"。
-APP_VERSION = "3.0.68"      # 软件版本（发版时改；页面 <meta name="page-ver"> 与之不符就会提示刷新）
+APP_VERSION = "3.0.69"      # 软件版本（发版时改；页面 <meta name="page-ver"> 与之不符就会提示刷新）
 ALGO_VERSION = "2.17"      # 算法版本（改判级数值就 +1）
 
 app = FastAPI(title="百格分析", docs_url=None, redoc_url=None, openapi_url=None)
@@ -986,10 +986,32 @@ async def upload(file: UploadFile = File(...)):
     return _new_session_from_bytes(raw, file.filename or "photo.jpg")
 
 
-def _exif_rot(im) -> int:
-    """EXIF 里的 orientation（1 = 正常）。只读文件头，不解码像素。"""
+def _exif_rot(raw: bytes) -> int:
+    """EXIF 里的 orientation（1 = 正常）。直接扫原始字节里那一个 EXIF 块，不解码像素。
+
+    别改成 `im.getexif()`：Pillow 读 PNG 的 EXIF 时要过完所有块，实际等于把整张图解码一遍
+    —— 27 MP / 19 MB 的 PNG 实测 **0.99 s**，只为拿 orientation 这一个字节。
+    JPEG 的 APP1 一定在 SOS(0xFFDA) 之前、PNG 的 eXIf 一定在 IDAT 之前，所以只在文件头里找，
+    不会误命中压缩数据里偶然出现的同样字节。
+    """
     try:
-        return int(im.getexif().get(274) or 1)
+        if raw[:8] == b"\x89PNG\r\n\x1a\n":
+            end = raw.find(b"IDAT")
+            blob = raw[: end if end > 0 else 4096]
+            j = blob.find(b"eXIf")
+            if j < 4:                                   # eXIf 前面要留 4 字节长度字段
+                return 1
+            tiff = blob[j + 4: j + 4 + int.from_bytes(blob[j - 4: j], "big")]
+        else:
+            end = raw.find(b"\xff\xda")
+            blob = raw[: end if end > 0 else 4096]
+            i = blob.find(b"Exif\x00\x00")
+            if i < 0:
+                return 1
+            tiff = blob[i + 6: i + 6 + 65536]
+        ex = Image.Exif()
+        ex.load(tiff)
+        return int(ex.get(274) or 1)
     except Exception:
         return 1
 
@@ -1067,9 +1089,9 @@ def _new_session_from_bytes(raw: bytes, filename: str):
         fmt = (getattr(im, "format", "") or "").upper()
         # 原字节直存：PNG/JPEG + 不用缩图 + 不用转正。事后 cc.load_image 解出来的像素与
         # 「解码→转正→重编码 PNG」逐位相同（12.5 MP PNG 与 4000×3000 JPEG 都验过），
-        # 省掉一次整图解码和一次 PNG 编码（12.5 MP 实测 4.2 s → 0.07 s）。
+        # 省掉一次整图解码和一次 PNG 编码（12.5 MP 实测 3.81 → 1.69 s，27 MP 6.29 → 1.9 s）。
         # 扩展名必须跟着真实格式走：records 里 view.jpg 按 image/jpeg 发，写错就被 nosniff 挡掉。
-        if fmt in ("PNG", "JPEG") and w0 * h0 <= MAX_PIXELS and _exif_rot(im) == 1:
+        if fmt in ("PNG", "JPEG") and w0 * h0 <= MAX_PIXELS and _exif_rot(raw) == 1:
             path = os.path.join(d, "orig.png" if fmt == "PNG" else "orig.jpg")
             with open(path, "wb") as f:
                 f.write(raw)
