@@ -10,7 +10,9 @@ canvas{touch-action:none;user-select:none;-webkit-user-select:none;-webkit-user-
 body.dragging,body.dragging *{user-select:none!important;-webkit-user-select:none!important}
 html,body{height:100%}
 body{margin:0;font:13px/1.5 -apple-system,"Segoe UI","Microsoft YaHei UI","PingFang SC",system-ui,sans-serif;
-  color:var(--ink);background:var(--bg);overflow:hidden;-webkit-font-smoothing:antialiased}
+  color:var(--ink);background:var(--bg);overflow:hidden;-webkit-font-smoothing:antialiased;
+  display:flex;flex-direction:column;height:100vh;height:100dvh}
+.topbar{flex:0 0 auto}
 button,select,input{font:inherit;color:inherit}
 button{cursor:pointer;border:1px solid var(--line);background:#fff;border-radius:8px;padding:5px 10px;
   transition:.12s background,.12s border-color,.12s color}
@@ -48,7 +50,7 @@ input[type=range]::-moz-range-thumb{width:12px;height:12px;border:2px solid #fff
 .switch input{accent-color:var(--accent)}
 
 /* ---------- layout ---------- */
-main{display:flex;height:calc(100% - 52px);min-height:0}
+main{display:flex;flex:1 1 auto;min-height:0}
 .stage{flex:1;display:flex;flex-direction:column;min-width:0;min-height:0}
 .filebar{display:flex;align-items:center;gap:10px;padding:6px 12px;background:var(--panel);
   border-bottom:1px solid var(--line);font-size:12px;color:var(--ink2);white-space:nowrap;overflow:hidden}
@@ -335,6 +337,12 @@ body.ui-basic .basicOnly.hide{display:none!important}
   .topbar .brand{flex:0 0 auto;font-size:13px}
   .topbar .brand small, .topbar #verTag{display:none}
   .topbar>button{padding:6px 9px;font-size:12px}
+  /* 专业模式顶栏收紧：三个开关单独成行（120~152px）把画布吃掉、面板被顶出屏。
+     手机上把开关压小（11px 字、紧内边距），并给顶栏加 max-height+滚动兜底：
+     实在放不下宁可顶栏内部小滚，也不再把 main 顶出视口。 */
+  .topbar .switch{font-size:11px;padding:3px 5px;gap:4px}
+  .topbar .switch input{width:13px;height:13px;margin:0}
+  .topbar{overflow-y:auto;max-height:34dvh}
   #summary{display:none}
   .switch{white-space:nowrap;flex:0 0 auto}
   .row{flex-wrap:wrap}
