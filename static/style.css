@@ -343,6 +343,19 @@ body.ui-basic .basicOnly.hide{display:none!important}
   .topbar .switch{font-size:11px;padding:3px 5px;gap:4px}
   .topbar .switch input{width:13px;height:13px;margin:0}
   .topbar{overflow-y:auto;max-height:34dvh}
+  /* 切简单/专业时公共控件不跳行：高级项（标注图按钮 + 三个开关）视觉上沉到最后。
+     公共行在前（品牌/打开/计算/报告 + 记录/简单专业），高级行只在专业模式出现。
+     DOM 顺序与事件绑定不动，只用 order 排版。 */
+  .topbar .brand{order:1}
+  .topbar #btnOpen{order:2}
+  .topbar #btnCalc{order:3}
+  .topbar #btnReport{order:4}
+  .topbar #verNew{order:5}
+  .topbar #btnRec{order:6}
+  .topbar .spacer{order:7}
+  .topbar #warnPill{order:8}
+  .topbar .uimode{order:9}
+  .topbar #btnPng,.topbar .switch{order:10}
   #summary{display:none}
   .switch{white-space:nowrap;flex:0 0 auto}
   .row{flex-wrap:wrap}
